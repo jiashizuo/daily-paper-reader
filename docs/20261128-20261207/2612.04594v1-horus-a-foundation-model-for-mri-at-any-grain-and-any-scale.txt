@@ -1,0 +1,915 @@
+Title: Horus: A Foundation Model for MRI at Any Grain and Any Scale
+
+URL Source: https://arxiv.org/pdf/2612.04594v1
+
+Published Time: Fri, 04 Dec 2026 01:16:41 GMT
+
+Number of Pages: 24
+
+Markdown Content:
+> PREPRINT
+
+# Horus: A Foundation Model for MRI at Any Grain and Any Scale 
+
+Francesco Correnti 1, Vincenzo Yuto Civale 1, Andrew D. Bagdanov 1, Alberto Magi 1, Pietro Pala 1,Niccolò Biondi 2
+
+> 1
+
+University of Florence, 2University of Trento Frozen MRI foundation models promise to serve tasks from whole-scan diagnosis to the segmentation of small structures, yet current ones read anatomy at a scale fixed by the voxel grid and the network, not by the task. They resample every scan to one grid or define tokens in voxels, so the size in millimeters of the region a token covers (its grain) changes with the spacing; and they cannot afford to read a whole scan at the resolution that small structures need. In this paper we present Horus , a family of MRI foundation models that reads a scan at a chosen grain: it divides the scan into cells of that size and turns each cell into one token. Each cell is embedded by integrating one learned continuous kernel over its native voxels, so the same weights serve every cell size and every spacing, without resampling. Hybrid linear attention keeps the whole scan in context even when fine cells make it a long sequence of tokens, and pretraining matches the embeddings of views read at different grains, so that the frozen features are informative at each. Since any set of cells can be read, the same frozen encoder can also look closer only where it matters, at a fraction of the cost of reading the whole scan finely. We pretrain Horus in three sizes on 977,613 public brain MRI volumes and compare it with eleven other MRI foundation models on 33 brain and body tasks. Horus has the highest win rates on both volume-level and dense tasks, on the brain and also on the body, which it never saw in pretraining. 
+
+> DATE
+
+December 4, 2026 
+
+> CONTACT
+
+francesco.correnti@unifi.it 
+
+> CODE
+
+https://github.com/miccunifi/Horus 
+
+> WEIGHTS
+
+https://huggingface.co/collections/ MICC-UniFi/horus 
+
+## 1 Introduction 
+
+Magnetic Resonance Imaging (MRI) serves tasks from whole-scan diagnosis to the segmentation of millimeter-scale structures, each requiring expert labels on 3D volumes [70]. Foundation models (FMs) reduce this labeling cost: pretrained once on large collections of scans, they are reused across tasks [32], and when kept frozen, each new task trains only a small head on their features. Current MRI FMs [19, 21, 25, 36, 71, 76], however, read anatomy at a scale fixed by the voxel grid and the network, not by the task, which manifests in three limitations (Fig. 1, left). (i) Tokenization. Encoders such as BrainIAC [71] resample every scan to a fixed grid, which can discard sub-millimeter detail or interpolate between thick slices [12]; nnFoundation [36] keeps native spacings and LAD [47] learns an anisotropic scaling, but both still define patches in voxels, so the size in millimeters of the region a token covers (its grain) changes with the spacing. (ii) Architecture. 
+
+Convolutional encoders such as ResEnc-L [75] see the whole volume only through many stacked local operations; transformers such as Primus [77] see it at once, but the quadratic cost of attention makes reading 1arXiv:2612.04594v1 [eess.IV] 2 Dec 2026 Other MRI FMs: Patches in Voxels              
+
+> 1 mm
+> resampled
+> 0.3 mm
+> native
+> 1×3 mm
+> native same 8³ patch, different anatomy
+> fixed 8³ patches every pair
+> ViT O(N²)
+> 16³ 1× 8³ 64× 4³ 4096×
+> quadratic cost
+> Horus: Cells in Millimeters
+> ∫per voxel
+> one continuous
+> kernel K (mm)
+> ×Σ
+> MRI, 0.3 mm voxels
+> ×Σ
+> MRI, 1×3 mm voxels space-filling curve
+> Hybrid linear attention
+> 16 →8→4→2 mm
+> only at edges
+> Results
+> 0.1 110 100 20 50 80 TFLOP per volume Win rate SimCLR Primus-M MARS nnFoundation ViT
+> Pareto front
+> Horus Best other Other FMs
+> Volume-level Brain  80 63 Body  69 46 Dense 68 64 72 68
+> Horus-1024/8 Horus-1024/16 Horus-2048/8 Figure 1
+
+Horus reads an MRI scan at the grain each task needs. Left: in other MRI foundation models (FMs), patches of a fixed number of voxels cover different anatomy at each spacing. Center: Horus embeds cells of 16 to 2 mm with one kernel integrated over native voxels (0.3 mm TOF, 1 ×3 mm FLAIR) and keeps the whole scan in context with hybrid linear attention. Right: pretrained on 977,613 public brain volumes and compared frozen with eleven MRI FMs on 33 tasks, Horus-1024/8, Horus-1024/16 and Horus-2048/8 (light to dark) form the Pareto front of win rate and compute. Below, win rates by task type and region: Horus against the other MRI FMs. 
+
+a whole volume at high resolution expensive. (iii) Pretraining objectives. Masked reconstruction [38] predicts voxel intensities, a target that depends on the spacing; contrastive and self-distillation objectives [22, 34, 40] compare embeddings instead, but one per view and at a single grain. This leaves a central question open: 
+
+how can one frozen encoder read a whole scan coarsely and a small structure finely, whatever the spacing? 
+
+In this paper, we propose Horus , a family of MRI FMs whose grain is chosen when a scan is read, not fixed by the network: Horus divides the scan into cells of the chosen size, from 16 to 2 mm, and turns each cell into one token (Fig. 1, center). It addresses the three limits in turn. (i) Tokenization. This needs a token defined in millimeters, since a cell of a given size holds a different number of voxels at every spacing. Building on continuous kernels [61], Horus learns one kernel in millimeters and integrates it over the native voxels of each cell, so the same weights embed any cell size at any spacing, without resampling. (ii) Architecture. Once cells of any size can be embedded, a whole scan read in fine cells becomes a long sequence of tokens (262,144 at 4 mm), which full attention processes at a quadratic cost. Horus therefore uses hybrid linear attention [41]: linear-cost recurrent layers (Gated DeltaNet-2 [37]) scan the cells along a space-filling curve [64], which keeps anatomical neighbors close, and interleaved full-attention layers connect distant cells. (iii) Pretraining objectives. With the whole scan in context at any cell size, the frozen features should be informative for coarse and fine cells alike. Horus therefore leverages LeJEPA [8] across grains: it matches the embeddings of corresponding regions, from small cubes of cells to the whole scan and its imaging session, in views read with different cell sizes. Unlike voxel intensities, these embeddings have the same dimensionality at any cell size and spacing. Together, the three choices also make the reading selective: since any set of cells can be read, segmenting a small structure, such as blood vessels or a few localized lesions, does not require reading the whole scan at 2 mm: Horus reads it coarsely, then re-reads at 4 and 2 mm only the cells where the coarse segmentation finds the structure or is unsure, with the same frozen encoder (Sec. 3.4). We pretrain Horus on 977,613 brain MRI volumes, all from public sources, in a deep and a wide size and a smaller one cut from the deep, named by width and number of blocks: Horus-1024/16, Horus-2048/8 and Horus-1024/8. We compare the frozen encoders with eleven other MRI FMs on 33 tasks from 20 datasets, 22 on the brain and 11 on the body: 19 volume-level tasks (one prediction per scan) and 14 dense ones, mostly segmentation (Fig. 1, right). The main contributions of this work are: • We treat the grain at which a frozen MRI encoder reads anatomy as a choice made when a scan is read, not as a property fixed by its voxel grid and network. • We present Horus, a family of MRI FMs built around this choice: its kernel embedding tokenizes cells 2of any size at any spacing, hybrid linear attention keeps the whole scan in context even in fine cells, and multi-grain pretraining makes its frozen features informative at each grain, so that the same frozen encoder can re-read at fine grains only the cells that need them. • Horus has the highest win rates on both volume-level and dense tasks, on the brain and also on the body, which it never saw in pretraining. 
+
+## 2 Related Work 
+
+MRI foundation models and their objectives. MedicalNet [21] learns from segmentation labels and BrainFM [49] from synthetic images and real-image mix-up. Masked reconstruction [38] pretrains the FOMO26 challenge baseline [19] and both nnFoundation encoders [36]. On public brain MRI, OpenMind [76] compares it with contrastive learning [22], the objective of BrainIAC [71]. BrainSegFounder [25] combines several pretext tasks, and MARS [60] adds cross-sequence translation and contrastive learning to masked reconstruction. Joint-embedding objectives compare embeddings, not voxels: DINO [18] aligns local with global views through a momentum teacher, I-JEPA [5] predicts a momentum teacher’s embeddings of masked targets, and COJEPA [53] and NeuroVFM [42] bring this predictive objective to 3D, the latter on clinical MRI and CT scans. LeJEPA [8] drops the teacher and prevents collapse with SIGReg, which pulls the embeddings toward an isotropic Gaussian. In all these models the input grid fixes the scale at which a scan is read, and the loss is computed at that one scale. Horus changes the tokenizer and the objective: it chooses the grain at reading time, and applies LeJEPA to views read at different grains, aligned at several levels, from a cube of cells to the imaging session. 
+
+Voxel spacing and grain. SynthSeg [12] trains with augmentation across acquisitions and resamples scans to a fixed grid for inference. nnFoundation keeps native spacings during pretraining but defines patches in voxels, so a patch covers a different extent in millimeters at each spacing. COJEPA encodes positions in world coordinates and LAD [47] learns an anisotropic scaling, which also modulates the features. FlexiBrain [78] sets patch sizes in millimeters and resizes the patches of native-space functional MRI, and FlexiViT [11] trains one ViT at several patch sizes by resizing its patch-embedding weights. In all these designs the convolution kernels of a CNN and the patches of a transformer are defined in voxels, so changing their extent in millimeters means resampling the scan, the patches or the patch-embedding weights. Horus changes the tokenizer: building on continuous kernels [61], it integrates one kernel in millimeters over the native voxels of each cell, so the same weights handle any scan spacing and grain. 
+
+Hybrid linear attention. Reading a whole scan densely at a fine grain gives a long sequence of tokens: 262,144 cells at 4 mm. Transformer MRI encoders such as Primus [77] use full attention, whose cost is quadratic in the number of tokens, and the MRI encoders we compare read a scan in crops of 96 3 to 192 3
+
+voxels, mostly stitched by a sliding window, or resize it to a fixed grid ( Supp. Mat. ). Recurrent layers have a cost linear in the number of tokens: BrainNext [56] pretrains an xLSTM backbone on brain MRI, and SegMamba [81] segments 3D medical images with Mamba. Their fixed-size state, however, has to carry the context of the whole sequence. Horus instead combines the two, as hybrid language models do [41]: it interleaves linear-attention layers [37], which keep most of the cost linear, with a few full-attention layers, which connect distant cells directly. Since linear-attention layers read the cells as a 1D sequence, Horus orders them along space-filling curves [64], which keep neighboring cells close in the sequence. 
+
+## 3 Method 
+
+Horus reads a scan at a chosen grain c, the side in millimeters of the cells that become tokens: it divides the scan into cubic cells of side c mm and turns each cell into one token (Fig. 2). The grain is a physical size, independent of the voxel spacing: on a 1 mm isotropic scan, a 4 mm cell holds 4 3 native voxels. We use grains of 16, 8, 4 and 2 mm. Coarse grains give whole-scan context in few tokens; fine grains resolve small structures but give many more tokens. Choosing the grain when the scan is read sets three requirements. The embedding has to accept cells that hold different numbers of voxels at different spacings: Horus learns one continuous kernel in millimeters and integrates it over each native voxel, without resampling (Sec. 3.1, Fig. 2a). The encoder has to afford the long sequences of fine grains: linear-cost recurrent layers scan the cells along space-filling curves, which keep neighboring cells close, and interleaved full-attention layers connect 3(a) Kernel Embedding in mm                  
+
+> ×K(r) in mm
+> B-splines weights voxels W = ∫ᵥ Ktoken
+> ×Σ1 mm
+> voxels 16 mm
+> ×Σ4 mm
+> voxels 16 mm
+> ×Σ1 mm
+> voxels 8 mm
+> same d
+> (b) Hybrid Attention on a Curve
+> GDN-2 GDN-2 GDN-2 CPE attention
+> ×4
+> (c) Multi-Grain LeJEPA
+> view cube volume session
+> ?
+> T1 T2 FLAIR
+> SIGReg
+> →N(0, 1) Figure 2
+
+Horus reads a scan at any grain with the same weights. (a) A B-spline kernel K(r) in millimeters is integrated over each native voxel, W = ∫ 
+
+> v
+
+K, so the same K embeds a 16 mm cell at 1 or 4 mm spacing, or an 8 mm cell. (b) Tokens along a space-filling curve [64] pass through GDN-2 layers [37] in alternating directions, with a full-attention layer after every three (every one in Horus-2048/8), each preceded by a conditional positional encoding [23]. (c) Multi-grain LeJEPA [8] matches embeddings of views, cubes of 2 3 or 4 3 cells, volumes (local views at every grain with global views at 16 mm) and sessions; SIGReg keeps each level Gaussian along random projections. 
+
+distant cells (Sec. 3.2, Fig. 2b). The features have to be informative at every grain: multi-grain LeJEPA [8] pretraining matches embeddings across grains, from small cubes of cells to whole scans and imaging sessions (Sec. 3.3, Fig. 2c). 
+
+3.1 Kernel embedding in millimeters 
+
+An MRI voxel records the average signal over its extent, not the signal at one point, and does not reveal how the signal varies inside it. We therefore treat the signal as constant inside each voxel and integrate a learned kernel over the voxel, so that the token accounts for the size and position of every voxel. Let K(r) be a continuous kernel with d output channels, where d is the encoder width and r the position in millimeters relative to the cell. The token T (Q) of a cell Q of nominal side c mm weights the intensity of each voxel by the integral of the kernel over that voxel: 
+
+T (Q) = b + 1
+
+c3
+
+∑
+
+> v∈Q
+
+∫
+
+> v
+
+xv K(r) dr, (1) where xv is the intensity of voxel v, b a learned bias, and c3 the nominal cell volume. The kernel must be defined at every point in millimeters, not on a voxel grid, so that voxels of any spacing can be integrated against it. Continuous kernel convolutions [61] provide such a kernel: they describe a convolutional kernel as a function of the relative position, learned by a small network; unlike a grid of weights, it can be evaluated at any resolution. We build on this idea and parameterize each channel of K as a learned combination of cubic B-splines, 16 per axis, spanning the cell. The same coefficients then embed a 2 mm cell and a 16 mm one, and multi-grain pretraining (Sec. 3.3) makes them useful at both. A cell holds whole native voxels, which are never split or resampled: along an axis of spacing s, it holds 
+
+k = max(1 , round( c/s )) voxels, so its extent is ks mm, while the normalization keeps the nominal c3.Integrating the kernel over these voxels gives a differentiable weight matrix W for each cell size and spacing. Tokenization then reduces to a product between the flattened intensities of a cell and W, as in a standard patch embedding. 
+
+3.2 Hybrid Linear Attention along Space-Filling Curves 
+
+At fine grains, a whole scan becomes a long sequence of tokens. The cost of full attention grows quadratically with the sequence length, so using it in every layer is costly. Horus therefore uses hybrid linear attention [41]: 4most layers are linear-attention layers, whose cost grows linearly with the sequence length, and a few interleaved full-attention layers connect distant cells directly. The linear-attention layers are Gated DeltaNet-2 (GDN-2) layers [37]. A GDN-2 layer scans the tokens in order and keeps the context seen so far in a fixed-size state, which it updates at each token with gated erase and write operations. Successive GDN-2 layers scan in opposite directions, so every token receives context from both ends. Since these layers read the cells as a 1D sequence, Horus orders them along space-filling curves [64], which keep many neighboring cells close and let local anatomy propagate through the state updates. Each view samples an ordering from raster, Morton, and Hilbert curves, after applying one of the 48 symmetries of the cube, so that the features do not depend on one order ( Supp. Mat. ). No 1D order keeps every 3D neighbor adjacent, so a depthwise 3 × 3 × 3 convolution over the cell grid precedes each attention layer; it acts as a conditional positional encoding [23], and Horus needs no absolute position embedding. To compare a deep and a wide encoder, Horus comes in sizes named by width and number of blocks: Horus-1024/16 (238M parameters) has 16 blocks with one full-attention block in four, and Horus-2048/8 (464M) has 8 blocks, twice as wide, with one in two; both are trained from scratch. Horus-1024/8 (121M), a cheaper sibling, is the first 8 blocks of the trained Horus-1024/16, retrained for 2,600 training iterations ( Supp. Mat. ). 
+
+3.3 Multi-grain LeJEPA pretraining 
+
+Coarse features should capture the anatomy of the whole scan, and fine features the local detail of small structures. To learn both in one encoder, Horus leverages LeJEPA [8], which aligns the embeddings of several views of an image and prevents their collapse with SIGReg, across views read at different grains and at several spatial levels. 
+
+Views. As in LeJEPA, each scan provides two global boxes, here covering most of its foreground, and six local boxes, here of 3 to 8 cells per side. Each box generates two views that differ in box jitter, space-filling curve, cube symmetry, and intensity and resampling augmentations. One of the two views is also masked, so that the encoder has to infer hidden anatomy from its context: aligned cubes of one or two cells per side, covering 20–50% of the foreground cells in expectation, enter as a learned mask token. Global views are read at 16 mm, where a whole scan is a short sequence; local views are read at the grain of the current training iteration, which cycles among 16, 8, 4 and 2 mm. Since fine grains give long sequences, they enter only late in training, as in the high-resolution phase of DINOv2 [57] and DINOv3 [66] ( Supp. Mat. ). 
+
+Levels and objective. Embeddings are aligned at four complementary levels, each encouraging a different property of the representation. The view level aligns the two views of a box, encouraging invariance to augmentations. The cube level aligns the same region of 2 × 2 × 2 or 4 × 4 × 4 cells in the masked and the unmasked view. Only regions with foreground in both views and with all their foreground cells masked contribute, encouraging the encoder to infer local anatomy from the surrounding context, as in I-JEPA [5] but without a predictor network. The volume level uses the LeJEPA objective: it aligns every view, local or global, with the mean embedding of the scan’s global views; since local views are also read at finer grains, this encourages consistent representations across grains, anchored to the whole scan read at 16 mm. The 
+
+session level aligns the scans of one imaging session, encouraging the encoder to capture shared anatomy despite differences in MRI contrast. At each level, the tokens of the foreground cells of a region are averaged and passed through that level’s projection head. The loss of each level ℓ has two terms: an invariance term Iℓ, the mean squared distance between paired embeddings, which pulls them together, and SIGReg Sℓ, which pushes their distribution over the batch toward an isotropic Gaussian and prevents collapse. The total loss balances the two terms with λ
+
+and the levels with weights wℓ:
+
+L = ∑
+
+> ℓ
+
+wℓ
+
+[(1 − λ) Iℓ + λ Sℓ
+
+], ∑
+
+> ℓ
+
+wℓ = 1 . (2) The levels compare regions of different size, from cubes of a few cells to whole scans and sessions, and all of them train the same encoder; wℓ thus sets how much each level contributes to the gradient of the shared encoder. We use one weight for the two cube levels and one for the view, volume and session levels. Their ratio and λ interact with the masking and the augmentations, so we chose them jointly by a random search (Supp. Mat. ): wℓ = 0 .26 for each cube level, 0 .16 for each of the other three, and λ = 0 .076. 53.4 Reading fine cells only where needed 
+
+Small structures, such as vessels or a few lesions, need fine grains, but a whole scan read finely is a long sequence: going from 4 to 2 mm cells multiplies the number of tokens by eight, and most of them cover regions without the target. Horus can instead read only part of the scan finely, because neither the kernel nor the encoder needs the whole scan at one grain: the kernel embeds each cell from its own native voxels (Sec. 3.1), and any set of cells, ordered along a space-filling curve, forms an input, as the local views of pretraining already do (Secs. 3.2 and 3.3). Horus first reads the whole scan at 16 and 8 mm, a short sequence that keeps the whole anatomy in context. It then splits each selected 8 mm cell into the eight 4 mm cells it contains and re-reads them, each run together with the cells just before and after it on the curve, so that every fine cell keeps its local context; the same step can go on from 4 to 2 mm. Every 4 mm cell that is not re-read takes the token of the 8 mm cell that contains it, so the features still cover the whole scan at every grain, and the frozen encoder and task head are used unchanged ( Supp. Mat. ). The regions to re-read can come from a coarse prediction, where it finds the target or is uncertain (Sec. 4.2), from a region of interest, or from an anatomical prior. 
+
+## 4 Experiments 
+
+4.1 Protocol 
+
+Data. We pretrain on 977,613 brain MRI volumes of 136,864 subjects from five public sources (Tab. 1), read at native spacings whose coarsest axis has a median of 1.8 mm and a 99th percentile of 6.8 mm. MR-RATE, from one hospital, holds 72% of the volumes; it and FOMO300K are gated and non-commercial. The benchmark (Fig. 3) has 33 volume-level or dense tasks: 22 on 14 brain datasets [1, 6, 7, 9, 14, 15, 27, 28, 33, 35, 43, 54, 55, 63, 65, 67, 82] and 11 on 6 body datasets [2, 3, 16, 51, 58, 68, 74]; Supp. Mat. gives the sequences, subjects, spacing and target of each task. Five stratified subject-level splits (70/10/20%) divide each dataset, except four whose official test set stays fixed. Every benchmark subject is removed from the pool, FOMO300K’s copies included, matched by identifier and by image ( Supp. Mat. ); five datasets may be in other models’ pretraining, and those scores are grayed but still ranked. Brain Body Brain tumors 
+
+> n = 4,805
+> IDH · grade · survival glioma · metastases
+
+Healthy adults 
+
+> n = 359
+> age · sex
+
+Cerebral vessels 
+
+> n = 125
+> circle of Willis
+
+Cognitive disorders 
+
+> n = 1,580
+> dementia · autism
+
+Stroke 
+
+> n = 3,172
+> NIHSS · mRS-90 · lesion
+
+Neonatal HIE 
+
+> n = 133
+> lesions
+
+Fetal brain 
+
+> n = 180
+> landmarks
+
+Liver lesions 
+
+> n = 3,984
+> lesion type
+
+Lumbar spine 
+
+> n = 447
+> Modic · herniation P�� rrmann · spine
+
+Bladder cancer 
+
+> n = 221
+> tumor
+
+Congenital heart 
+
+> n = 40
+> heart
+
+Knee 
+
+> n = 917
+> ACL tear
+
+Demographics Diagnosis Prognosis Quanti �� cation Segmentation Points Brain 17 datasets · n = 11,368 Body 7 datasets · n = 7,177 
+
+Brain tumors 
+
+> n = 4,805
+> IDH · grade · survival glioma · metastases
+
+Healthy adults 
+
+> n = 359
+> age · sex
+
+Cerebral vessels 
+
+> n = 125
+> circle of Willis
+
+Cognitive disorders 
+
+> n = 1,580
+> dementia · autism
+
+Stroke 
+
+> n = 3,172
+> NIHSS · mRS-90 · lesion
+
+Microbleeds 
+
+> n = 227
+> detection
+
+White-matter lesions 
+
+> n = 682
+> load · WMH · MS lesions
+
+Vestibular schwannoma 
+
+> n = 105
+> VS + cochlea
+
+Neonatal HIE 
+
+> n = 133
+> lesions
+
+Fetal brain 
+
+> n = 180
+> landmarks
+
+Liver lesions 
+
+> n = 3,984
+> lesion type
+
+Lumbar spine 
+
+> n = 447
+> Modic · herniation P�� rrmann · spine
+
+Bladder cancer 
+
+> n = 221
+> tumor
+
+Congenital heart 
+
+> n = 40
+> heart
+
+Prostate 
+
+> n = 278
+> cancer · zones lesion
+
+Whole body 
+
+> n = 1,290
+> anatomy
+
+Knee 
+
+> n = 917
+> ACL tear
+
+Demographics Diagnosis Prognosis Quanti �� cation Segmentation Points Brain 17 datasets · n = 11,368 Body 7 datasets · n = 7,177 
+
+Brain tumors 
+
+> n = 4,805
+> IDH · grade · survival glioma · metastases
+
+Healthy adults 
+
+> n = 359
+> age · sex
+
+Cerebral vessels 
+
+> n = 125
+> circle of Willis
+
+Cognitive disorders 
+
+> n = 1,580
+> dementia · autism
+
+Stroke 
+
+> n = 3,172
+> NIHSS · mRS-90 · lesion
+
+Microbleeds 
+
+> n = 227
+> detection
+
+White-matter lesions 
+
+> n = 682
+> load · WMH · MS lesions
+
+Vestibular schwannoma 
+
+> n = 105
+> VS + cochlea
+
+Neonatal HIE 
+
+> n = 133
+> lesions
+
+Fetal brain 
+
+> n = 180
+> landmarks
+
+Liver lesions 
+
+> n = 3,984
+> lesion type
+
+Lumbar spine 
+
+> n = 447
+> Modic · herniation P�� rrmann · spine
+
+Bladder cancer 
+
+> n = 221
+> tumor
+
+Congenital heart 
+
+> n = 40
+> heart
+
+Prostate 
+
+> n = 278
+> cancer · zones lesion
+
+Whole body 
+
+> n = 1,290
+> anatomy
+
+Knee 
+
+> n = 917
+> ACL tear
+
+Demographics Diagnosis Prognosis Quanti �� cation Segmentation Points Brain 17 datasets · n = 11,368 Body 7 datasets · n = 7,177 
+
+Brain tumors 
+
+> n = 4,805
+> IDH · grade · survival glioma · metastases
+
+Healthy adults 
+
+> n = 359
+> age · sex
+
+Cerebral vessels 
+
+> n = 125
+> circle of Willis
+
+Cognitive disorders 
+
+> n = 1,580
+> dementia · autism
+
+Stroke 
+
+> n = 3,172
+> NIHSS · mRS-90 · lesion
+
+Microbleeds 
+
+> n = 227
+> detection
+
+White-matter lesions 
+
+> n = 682
+> load · WMH · MS lesions
+
+Vestibular schwannoma 
+
+> n = 105
+> VS + cochlea
+
+Neonatal HIE 
+
+> n = 133
+> lesions
+
+Fetal brain 
+
+> n = 180
+> landmarks
+
+Liver lesions 
+
+> n = 3,984
+> lesion type
+
+Lumbar spine 
+
+> n = 447
+> Modic · herniation P�� rrmann · spine
+
+Bladder cancer 
+
+> n = 221
+> tumor
+
+Congenital heart 
+
+> n = 40
+> heart
+
+Prostate 
+
+> n = 278
+> cancer · zones lesion
+
+Whole body 
+
+> n = 1,290
+> anatomy
+
+Knee 
+
+> n = 917
+> ACL tear
+
+Demographics Diagnosis Prognosis Quanti �� cation Segmentation Points 
+
+14 datasets · n = 11,141 6 datasets · n = 5,887 
+
+Figure 3 Benchmark: 17,028 volumes of 7,530 subjects. Each tag is one condition, with its number of volumes (n) and its tasks colored by family; lines point to the region on the ICBM 2009b template [30] or a whole body scan, with lesions and targets drawn for illustration. Quantification: lesion load; Points: fetal landmarks. Details: Supp. Mat. 
+
+Encoders. We compare Horus with eleven other MRI foundation models: ResEnc-L [75] (MAE and SimCLR) and Primus-M [77] (MAE) of OpenMind [76]; the CNN and the ViT of nnFoundation [36]; FOMO26 [19]; MedicalNet ResNet-50 [21]; BrainIAC [71]; MARS [60]; and BrainSegFounder [25] pretrained on UK Biobank [69] and on ATLAS v2.0 [46]. Each runs from its official code and weights, with the preprocessing of its repository, resampling included. BrainFM [49] is left out because its official pipeline fails on 133 large brain volumes of the benchmark, and BrainNext [56], COJEPA [53] and LAD [47] have no released weights that we could find. 6Table 1 Pretraining pool , brain only. Sequences: those in each source, most frequent first; MRA: angiography; qMRI: quantitative maps (volumes per sequence and removals: Supp. Mat. ).                   
+
+> Source Volumes Subjects Sequences MR-RATE [31] 704,886 83,393 T1w, T2w, FLAIR, SWI, MRA
+> FOMO300K [20] 271,752 52,728 DWI, T1w, T2w, FLAIR, T1c, T2*w, MP2RAGE, ASL, PDw, SWI, MRA, qMRI, ADC
+> SALD [79] 494 494 T1w
+> PETfrog [52] 254 149 T1w
+> CoRR [83] 227 100 T1w
+> Total 977,613 136,864
+
+Volume-level tasks. These tasks need one vector per scan, so the feature maps of each encoder at several depths, and its global embedding if any, are summarized by their mean, standard deviation and covariance. A linear and an MLP head are fitted on each summary with L-BFGS [48]. The summary, the head and the L2 weight are chosen together on the validation split, by the same rule for every encoder, and evaluated once on test. We report the mean over the five splits; the maps read from each encoder, its preprocessing and the heads are in Supp. Mat. 
+
+Dense tasks. To compare the features and not the decoders, the same light probe, in the style of Probe3D [29], reads only frozen feature maps: each is normalized and projected, then all are resampled to a 2 mm grid and summed, and a convolutional or linear head predicts classes at annotated voxels. The head and input maps are chosen on validation for each encoder; every head trains on the same crops in the same order, and the best-validation checkpoint is tested once on the first split ( Supp. Mat. ). 
+
+Win rate. Tasks differ in metric and difficulty, so we rank encoders by win rate, as in HELM [45]: the share of encoders beaten lies between 0 and 1 whatever the metric, so every task weighs the same. On each task, an encoder beats another when its score is better by more than one standard error of the difference, so differences within a task’s noise are ties, as in the significance rankings of challenges [80]; its win rate is the share of the other encoders it beats, averaged over a domain’s tasks ( Supp. Mat. ). 
+
+4.2 Comparison with other foundation models 
+
+How strong is Horus on volume-level tasks? The strongest on both domains: its three sizes have the top three win rates and even Horus-1024/8 beats every other encoder (Tab. 2); the order holds at 0 and 2 standard errors and under dataset resampling ( Supp. Mat. ). On the brain, a size of Horus is within one standard error of the best in every column except mRS-90, with the largest margin on WHO grade (56 against MARS’s 49); on the body, unseen in pretraining, it trails only on prostate cancer. With frozen encoders and shallow heads, margins come from the features. 
+
+Does the lead hold on dense tasks? Yes, narrowly (Tab. 3): a size of Horus has the highest win rate on both domains, but resampling the datasets puts it first in only about two draws in three ( Supp. Mat. ). On the brain, Horus-1024/16 leads MS lesions, HIE and VS + cochlea, and OpenMind SimCLR [76], best on WMH and metastases, is second. On the body, Horus-1024/16 and Horus-1024/8 lead spine, prostate zones and prostate lesion, while the ViTs lead bladder tumor and heart. Even without a head, the frozen features of Horus read at 4 mm follow anatomical boundaries more finely than the 8 mm tokens of the ViTs (Fig. 4; features of 25, 50, 75 and 100 % of the blocks, or of the 4 and 8 mm stages of OpenMind SimCLR and MARS, L2-normalized and concatenated). Part of this difference comes from the token size, not only from the features: Horus reads 4 mm cells, while nnFoundation ViT uses 8 3-voxel patches at native spacing and Primus-M 8 mm patches after resampling. The scans and planes were chosen by hand, so the figure illustrates the features rather than measuring them. 
+
+Must every cell be read at 2 mm? No: re-reading at 4 and 2 mm only the cells the probe calls foreground or is unsure about, with the same frozen encoder and head, counting every token read (Sec. 3.4; Supp. Mat. ), Horus-1024/16 recovers 90% of what the dense reading gains over the 8 mm one with 4 to 5% of its tokens on Circle of Willis, fetal landmarks and MS lesions (Fig. 5); on fetal landmarks, from 14% of the tokens, its error falls below the dense one (1.73 against 1.80 mm). Targets spread over many small sites need more: 39% 7Table 2 Volume-level tasks , frozen encoders. Scores ×100 unless marked ↓. Bold : best, underlined: second best; blue : within one standard error of the best; gray : test subjects seen in the encoder’s pretraining; –: not run. Win rate: share of the other encoders beaten by more than one standard error, averaged over the columns of each domain. 
+
+∗Pretraining included body scans. †The first 8 blocks of Horus-1024/16, briefly retrained. BSF: BrainSegFounder. Dataset and task abbreviations: Supp. Mat. 
+
+Brain Body Win rate 
+
+> CC359 [67] ABIDE-I [27] OASIS-1 [54] OASIS-2 [55] UCSF-PDGM [14, 15] UPENN [6, 7] SOOP [1] MSLesSeg [35] WMH17 [43] SPIDER [74] KneeMRI [68] Pros.158 [2, 3] LLD-MMRI [51]
+
+Encoder Param. Age ↓ Sex Autism Dem. Dem. IDH Grade Surv. Surv. NIHSS ↓ mRS Load ↓ Load ↓ Modic Hern. Pfirr. ACL PCa Lesion brain body 
+
+CNN 
+
+MedicalNet ∗ arXiv’19 46 M 5.3 96 64 83 63 74 30 56 56 5.9 28 5.4 13.0 62 48 19 31 69 30 28 31 nnFoundation CNN ∗ arXiv’26 90 M 5.8 91 58 69 55 74 23 60 56 6.2 17 9.1 13.9 65 48 6 12 58 32 11 19 OpenMind SimCLR ICCV’25 90 M 4.8 97 68 88 66 80 41 66 61 5.7 36 5.4 12.4 63 54 13 37 67 33 51 44 OpenMind MAE ICCV’25 90 M 5.0 98 63 84 66 77 39 62 59 5.9 30 6.1 11.8 60 40 18 24 61 34 39 25 FOMO26 MICCAI’26 90 M 5.1 95 62 67 64 79 26 62 59 6.2 17 6.0 12.4 62 52 14 21 64 31 28 22 
+
+Swin transformer 
+
+BSF-UKB MedIA’24 8 M 5.4 90 58 70 58 59 10 56 52 6.4 6 7.0 15.3 56 50 10 9 47 28 5 7BSF-ATLAS MedIA’24 8 M 5.9 83 60 46 59 60 2 57 54 6.4 7 6.8 14.0 54 46 10 7 52 25 4 3MARS ∗ Nat. BME’26 19 M 5.9 95 65 72 64 85 49 67 61 5.7 36 4.0 13.1 56 47 22 25 75 38 45 44 
+
+ViT 
+
+BrainIAC Nat. Neuro.’26 88 M 5.8 78 57 85 59 67 22 60 56 6.1 28 6.7 10.4 – – – – – – 20 –OpenMind Primus-M ICCV’25 151 M 4.6 99 68 92 71 81 47 65 62 5.5 42 7.1 14.2 58 40 24 38 72 36 63 46 nnFoundation ViT ∗ arXiv’26 551 M 4.2 99 67 87 63 82 46 64 60 5.6 43 5.4 14.0 63 44 16 29 73 36 56 38 
+
+Horus: hybrid linear attention 
+
+Horus-1024/8 † 121 M 4.5 99 68 89 68 85 53 67 61 5.8 39 4.9 10.8 70 55 28 31 67 37 69 58 Horus-1024/16 238 M 4.3 99 71 91 67 85 55 67 61 5.7 39 4.6 12.7 68 51 29 34 67 39 75 60 Horus-2048/8 464 M 4.0 99 69 87 72 86 56 68 62 5.6 38 4.0 11.4 65 56 28 34 67 41 80 69 
+
+Table 3 Dense tasks , frozen encoders, all read by the same light probe in the style of Probe3D [29], which never sees the image (Sec. 4.1; maps read per encoder: Supp. Mat. ). Dice, except fetal landmarks (radial error in mm, ↓). Same rules and parameter counts as Tab. 2. 
+
+Brain Body Win rate 
+
+> WMH17 [43] MSLesSeg [35] UCSF-PDGM [14, 15] SOOP [1] BMSR [63] BONBID [9] TopCoW [82] crossMoDA [28, 65] LFC [33] SPIDER [74] Pros.158 [2, 3] FedBCa [16] HVSMR [58]
+
+Encoder WMH MS Glioma Stroke Mets HIE CoW VS Fetal ↓ Spine Zones Lesion Bladder Heart brain body 
+
+CNN 
+
+MedicalNet ∗ arXiv’19 19 22 22 9 9 17 32 29 2.3 33 63 5 14 24 18 13 nnFoundation CNN ∗ arXiv’26 52 61 56 8 34 12 58 75 1.8 25 67 15 23 35 44 25 OpenMind SimCLR ICCV’25 62 63 69 15 58 19 62 78 2.0 40 72 22 35 36 64 48 OpenMind MAE ICCV’25 56 63 65 15 49 18 64 77 1.9 36 69 22 27 32 59 38 FOMO26 MICCAI’26 49 62 56 9 27 9 44 72 1.7 25 65 19 21 29 41 23 
+
+Swin transformer 
+
+BSF-UKB MedIA’24 22 13 21 3 3 9 45 33 2.0 17 55 9 8 27 14 7BSF-ATLAS MedIA’24 19 19 15 2 12 11 52 59 2.1 8 59 4 13 15 17 3MARS ∗ Nat. BME’26 53 63 63 18 51 19 60 75 1.8 38 74 29 36 47 57 65 
+
+ViT 
+
+BrainIAC Nat. Neuro.’26 17 2 21 7 3 6 2 3 19.2 – – – – – 3 –OpenMind Primus-M ICCV’25 39 50 72 27 37 20 42 53 1.9 46 76 20 44 42 49 68 nnFoundation ViT ∗ arXiv’26 33 40 76 26 37 13 43 54 1.9 41 71 12 30 47 44 48 
+
+Horus: hybrid linear attention 
+
+Horus-1024/8 57 63 69 22 45 22 63 67 1.8 46 76 35 34 44 62 72 
+
+Horus-1024/16 59 64 68 19 52 24 63 78 1.8 49 76 24 35 43 68 68 Horus-2048/8 51 64 68 23 52 23 62 68 1.8 44 76 26 36 44 61 65 
+
+of the tokens on metastases, 47% on VS + cochlea, 53% on prostate lesion and 60% on WMH, where reading every cell finely, which hybrid attention keeps affordable, remains the better choice. 
+
+Which size for which task? Horus-2048/8, the widest and with the most attention layers, leads volume-level tasks (win rate 80 on the brain, 69 on the body); Horus-1024/16, the deepest, dense brain tasks (68); Horus-1024/8, dense body tasks (72), 6 Dice ahead of the next encoder on prostate lesion. 
+
+What does it cost? No other encoder is both more accurate and cheaper (Fig. 1, right), since most Horus layers scale linearly with the number of tokens. On one WMH2017 [43] FLAIR volume, Horus-2048/8 read at all four grains costs 37.6 TFLOP and at most 1.0 s on an A100 GPU; Primus-M [77] costs 43.2 TFLOP and 1.1 s, and the similarly sized nnFoundation ViT, 220.2 TFLOP and 3.1 s. 
+
+4.3 Ablations 
+
+Each subtable of Tab. 4 replaces one contribution and reads the frozen tokens of its last block with the same linear probes, with no selection, on validation: ridge regression on each cell token and on its random ReLU 8Image nnFoundation ViT Primus-M OpenMind SimCLR MARS Horus 
+
+> Glioma T1c
+> coronal
+> Glioma T1c
+> sagittal
+> Glioma T1c
+> axial
+> Bladder T2
+> axial
+> Bladder T2
+> axial
+
+Figure 4 PCA of frozen features . Per scan and encoder, the first three principal components of the features of four depths, mapped to RGB; Horus read at 4 mm. Lesions outlined in yellow; colors are not comparable across scans or encoders. Horus-1024/16, 4 and 2 mm only where needed 90% of the dense gain (tokens read) dense reading (score) 8 mm reading (score) 1 10 100 0.5 1dense gain ↑             
+
+> Dice
+> 4%
+> 0.63 0.12 110 100
+> Error (mm)
+> 5%
+> 1.80 4.97 110 100
+> Dice
+> 5%
+> 0.64 0.32 110 100
+> Dice
+> 39%
+> 0.52 0.20 110 100
+> Dice
+> 47%
+> 0.78 0.06 110 100
+> Dice
+> 53%
+> 0.24 0.09 110 100
+> Dice
+> 60%
+> 0.59 0.24
+
+(a) Circle of Willis(b) Fetal landmarks (c) MS lesions (d) Metastases (e) VS + cochlea (f) Prostate lesion (g) WMH 
+
+Figure 5 Fine grains only where they are needed. Horus-1024/16, frozen, with the head of Tab. 3. Vertical: share of the dense reading’s gain over 8 mm; horizontal: tokens read, % of the dense reading (log). Dashed: dense and 8 mm readings with their test scores (fetal: radial error, mm); dot: 90% of the gain. Prostate lesion (16 scans): the first extra readings add false positives. Other sizes: Supp. Mat. 
+
+features for segmentation, a linear head for IDH (variants and probes in Supp. Mat. ). In Tabs. 4a and 4b, each variant is an encoder trained for 3,000 training iterations at 16 mm. 
+
+Table 4 Encoder ablations of Horus-1024/16, read by linear probes on validation; Dice, IDH in AUROC. Tabs. 4a and 4b: first row Horus, other rows the difference from it, lower or higher (gray: within 0.5), and the cost as a multiple of it: A100 seconds per training iteration (s/it.) and forward TFLOP for one scan read at 4 mm. Tab. 4c: pretraining on 16 and 8 mm cells; in parentheses, the gain over 16 mm cells only. CoW: Circle of Willis; VS: VS + cochlea. 
+
+(a) Patch embedding , read at 16 and 8 mm. WMH CoW VS IDH Kernel, native voxels 46.6 60.1 56.8 88.1 Conv3D on 1 mm −0.2 −1.8 −5.5 +0.1 Conv3D, 16 native voxels −22.6 −4.4 −9.2 −3.6 
+
+(b) Attention , read at 8 mm. WMH CoW s/it. TFLOP Hybrid, GDN-2 3:1 47.6 61.3 7.7 1250 Attention only +0.3 +3.1 ×1.6 ×3.7 Linear only −7.7 −13.4 ×0.8 ×0.1 
+
+(c) Pretraining grains .read at 8 mm read at 4 mm WMH 49.3 (+0.6) 56.6 (+9.3) 
+
+MS lesions 51.2 (+3.7) 50.1 (+2.4) 
+
+IDH 89.5 (+0.9) 87.0 (+2.3) 
+
+9Does the token need millimeters? For fine structures and thick slices, yes. We replace the kernel with resampling to 1 mm before a convolutional patch embedding, as in OpenMind [76], and with patches of 16 native voxels. Resampling matches the kernel on WMH and IDH (Tab. 4a) but falls behind on the finest structures: the Circle of Willis vessels, imaged at 0.3 mm, and VS + cochlea, whose detail averaging erases. A 16-voxel patch spans 5 mm in the plane of the Circle of Willis scans but 48 mm across the 3 mm slices common in WMH scans, and one set of weights must read both: its WMH Dice falls to 24.0. The tokenizer outputs show the same contrast ( Supp. Mat. ). 
+
+Why hybrid? GDN-2 layers alone lose 7.7 Dice on WMH and 13.4 on Circle of Willis (Tab. 4b). Full attention matches the hybrid on WMH and leads by 3.1 on Circle of Willis, but costs 3.7 times the FLOPs to read one scan at 4 mm. One attention block in four makes it affordable to read whole scans at 4 mm, as in Tab. 4c; the choice of GDN-2 [37] among linear-attention layers is in Supp. Mat. 
+
+What do the fine grains add? They raise the scores read at 4 mm on every task, a grain neither variant saw in pretraining (Tab. 4c). Both variants continue pretraining Horus-1024/16 after 8,700 training iterations, all at 16 mm, for 1,500 more with or without the finer grains; each is read with the same weights on the same native voxels at 8 and 4 mm. At 4 mm they add 9.3 Dice on WMH, where 4 mm scores overtake 8 mm ones, and 2.3 AUROC on IDH. Changing the grain with fixed weights requires tokens in millimeters: a patch of fixed voxels would need resampling or resized weights for every grain (Sec. 3.1). 
+
+## 5 Conclusion 
+
+We introduced Horus, an MRI foundation model whose grain is chosen at inference time, not fixed by the voxel grid or the architecture: a kernel integrated over native voxels, hybrid linear attention and multi-grain pretraining let the same weights read a scan at any grain. On 33 brain and body tasks, its three sizes lead volume-level win rates and a size of Horus leads dense ones; re-reading fine cells only where needed keeps most of the gain of a dense reading at a fraction of its cost. Decoupling the grain from the acquisition grid is a promising design for MRI encoders. 10 References 
+
+[1] John Absher, Sarah Goncher, Roger Newman-Norlund, Nicholas Perkins, Grigori Yourganov, Jan Vargas, Sanjeev Sivakumar, Naveen Parti, Shannon Sternberg, Alex Teghipco, et al. The stroke outcome optimization project: Acute ischemic strokes from a comprehensive stroke center. Scientific Data , 11(1):839, 2024. [2] Lisa C. Adams, Marcus R. Makowski, Günther Engel, Maximilian Rattunde, Felix Busch, Patrick Asbach, Stefan M. Niehues, Shankeeth Vinayahalingam, Bram van Ginneken, Geert Litjens, et al. Prostate158 - An expert-annotated 3T MRI dataset and algorithm for prostate cancer detection. Computers in Biology and Medicine , 148:105817, 2022. [3] Lisa C. Adams, Marcus R. Makowski, Günther Engel, Maximilian Rattunde, Felix Busch, Patrick Asbach, Stefan M. Niehues, Shankeeth Vinayahalingam, Bram van Ginneken, Geert Litjens, et al. Dataset of prostate MRI annotated for anatomical zones and cancer. Data in Brief , 45:108739, 2022. [4] Michela Antonelli, Annika Reinke, Spyridon Bakas, Keyvan Farahani, Annette Kopp-Schneider, Bennett A. Landman, Geert Litjens, Bjoern Menze, Olaf Ronneberger, Ronald M. Summers, et al. The medical segmentation decathlon. Nature Communications , 13:4128, 2022. [5] Mahmoud Assran, Quentin Duval, Ishan Misra, Piotr Bojanowski, Pascal Vincent, Michael Rabbat, Yann LeCun, and Nicolas Ballas. Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture. In 
+
+2023 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 15619–15629, 2023. [6] Spyridon Bakas, Chiharu Sako, Hamed Akbari, Michel Bilello, Aristeidis Sotiras, Gaurav Shukla, Jeffrey D. Rudie, Natali Flores Santamaria, Anahita Fathi Kazerooni, Sarthak Pati, et al. Multi-parametric magnetic resonance imaging (mpMRI) scans for de novo Glioblastoma (GBM) patients from the University of Pennsylvania Health System (UPENN-GBM), 2021. Dataset (UPENN-GBM, TCIA). [7] Spyridon Bakas, Chiharu Sako, Hamed Akbari, Michel Bilello, Aristeidis Sotiras, Gaurav Shukla, Jeffrey D. Rudie, Natali Flores Santamaría, Anahita Fathi Kazerooni, Sarthak Pati, et al. The University of Pennsylvania glioblastoma (UPenn-GBM) cohort: advanced MRI, clinical, genomics, & radiomics. Scientific Data , 9(1):453, 2022. [8] Randall Balestriero and Yann LeCun. LeJEPA: Provable and Scalable Self-Supervised Learning Without the Heuristics. arXiv preprint arXiv:2511.08544, 2025. [9] Rina Bao, Ya’nan Song, Sara V. Bates, Rebecca J. Weiss, Anna N. Foster, Camilo Jaimes, Susan Sotardi, Yue Zhang, Randy L. Hirschtick, P. Ellen Grant, et al. BOston Neonatal Brain Injury Data for Hypoxic Ischemic Encephalopathy (BONBID-HIE): I. MRI and Lesion Labeling. Scientific Data , 12(1):53, 2025. [10] Maximilian Beck, Korbinian Pöppel, Markus Spanring, Andreas Auer, Oleksandra Prudnikova, Michael Kopp, Günter Klambauer, Johannes Brandstetter, and Sepp Hochreiter. xLSTM: Extended long short-term memory. In 
+
+Advances in Neural Information Processing Systems , pages 107547–107603. Curran Associates, Inc., 2024. [11] Lucas Beyer, Pavel Izmailov, Alexander Kolesnikov, Mathilde Caron, Simon Kornblith, Xiaohua Zhai, Matthias Minderer, Michael Tschannen, Ibrahim Alabdulmohsin, and Filip Pavetic. FlexiViT: One model for all patch sizes. In 2023 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 14496–14506, 2023. [12] Benjamin Billot, Douglas N. Greve, Oula Puonti, Axel Thielscher, Koen Van Leemput, Bruce Fischl, Adrian V. Dalca, and Juan Eugenio Iglesias. SynthSeg: Segmentation of brain MRI scans of any contrast and resolution without retraining. Medical Image Analysis , 86:102789, 2023. [13] BraTS 2024 Challenge Organizers. BraTS 2024 challenge: Generalizability across tumors (BraTS-GoAT), data access and terms of use. Synapse, syn53708249, 2024. Accessed 2 November 2026. [14] Evan Calabrese, Javier Villanueva-Meyer, Jeffrey Rudie, Andreas Rauschecker, Ujjwal Baid, Spyridon Bakas, Soonmee Cha, John Mongan, and Christopher Hess. The University of California San Francisco Preoperative Diffuse Glioma MRI (UCSF-PDGM), 2022. Dataset (UCSF-PDGM, TCIA). [15] Evan Calabrese, Javier E. Villanueva-Meyer, Jeffrey D. Rudie, Andreas M. Rauschecker, Ujjwal Baid, Spyridon Bakas, Soonmee Cha, John T. Mongan, and Christopher P. Hess. The University of California San Francisco Preoperative Diffuse Glioma MRI Dataset. Radiology: Artificial Intelligence , 4(6):e220058, 2022. [16] Kangyang Cao, Yujian Zou, Chang Zhang, Weijing Zhang, Jie Zhang, Guojie Wang, Chu Zhang, Jiegeng Lyu, Yue Sun, Hongyuan Zhang, et al. A multicenter bladder cancer MRI dataset and baseline evaluation of federated learning in clinical application. Scientific Data , 11(1):1147, 2024. [17] Wenzhi Cao, Vahid Mirjalili, and Sebastian Raschka. Rank consistent ordinal regression for neural networks with application to age estimation. Pattern Recognition Letters , 140:325–331, 2020. [18] Mathilde Caron, Hugo Touvron, Ishan Misra, Herve Jegou, Julien Mairal, Piotr Bojanowski, and Armand Joulin. Emerging Properties in Self-Supervised Vision Transformers. In 2021 IEEE/CVF International Conference on Computer Vision (ICCV) , pages 9630–9640, 2021. [19] Stefano Cerri, Asbjørn Munk, Jakob Ambsdorf, et al. FOMO26: Foundation Model Challenge for Brain MRI. Zenodo, 2026. [20] Stefano Cerri, Asbjørn Munk, Sebastian Nørgaard Llambias, Jakob Ambsdorf, Julia Machnio, Vardan Nersesjan, 
+
+11 Christian Hedeager Krag, Peirong Liu, Pablo Rocamora García, Mostafa Mehdipour Ghazi, et al. A large-scale heterogeneous 3d magnetic resonance brain imaging dataset for self-supervised learning. Scientific Data , 13:1351, 2026. [21] Sihong Chen, Kai Ma, and Yefeng Zheng. Med3D: Transfer Learning for 3D Medical Image Analysis. arXiv preprint arXiv:1904.00625, 2019. [22] Ting Chen, Simon Kornblith, Mohammad Norouzi, and Geoffrey Hinton. A Simple Framework for Contrastive Learning of Visual Representations. In Proceedings of the 37th International Conference on Machine Learning ,pages 1597–1607. PMLR, 2020. [23] Xiangxiang Chu, Zhi Tian, Bo Zhang, Xinlong Wang, and Chunhua Shen. Conditional Positional Encodings for Vision Transformers. In International Conference on Learning Representations (ICLR) , 2023. [24] David R. Cox. Regression models and life-tables. Journal of the Royal Statistical Society: Series B (Methodological) ,34(2):187–220, 1972. [25] Joseph Cox, Peng Liu, Skylar E. Stolte, Yunchao Yang, Kang Liu, Kyle B. See, Huiwen Ju, and Ruogu Fang. BrainSegFounder: Towards 3D foundation models for neuroimage segmentation. Medical Image Analysis , 97: 103301, 2024. [26] Janez Demšar. Statistical comparisons of classifiers over multiple data sets. Journal of Machine Learning Research ,7:1–30, 2006. [27] A Di Martino, C-G Yan, Q Li, E Denio, F X Castellanos, K Alaerts, J S Anderson, M Assaf, S Y Bookheimer, M Dapretto, et al. The autism brain imaging data exchange: towards a large-scale evaluation of the intrinsic brain architecture in autism. Molecular Psychiatry , 19(6):659–667, 2014. [28] Reuben Dorent, Aaron Kujawa, Marina Ivory, Spyridon Bakas, Nicola Rieke, Samuel Joutard, Ben Glocker, Jorge Cardoso, Marc Modat, Kayhan Batmanghelich, et al. CrossMoDA 2021 challenge: Benchmark of cross-modality domain adaptation techniques for vestibular schwannoma and cochlea segmentation. Medical Image Analysis , 83: 102628, 2023. [29] Mohamed El Banani, Amit Raj, Kevis-Kokitsi Maninis, Abhishek Kar, Yuanzhen Li, Michael Rubinstein, Deqing Sun, Leonidas Guibas, Justin Johnson, and Varun Jampani. Probing the 3D Awareness of Visual Foundation Models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) ,pages 21795–21806, 2024. [30] Vladimir Fonov, Alan C. Evans, Kelly Botteron, C. Robert Almli, Robert C. McKinstry, D. Louis Collins, and Brain Development Cooperative Group. Unbiased average age-appropriate atlases for pediatric studies. 
+
+NeuroImage , 54(1):313–327, 2011. [31] Forithmus. MR-RATE: A vision-language foundation model and dataset for magnetic resonance imaging. Hugging Face dataset. https://huggingface.co/datasets/Forithmus/MR-RATE , 2026. Accessed 2026-11-13. [32] Salah Ghamizi, Georgia Kanli, Yu Deng, Valérie Palissot, Magali Perquin, and Olivier Keunen. Foundation models for brain imaging: A systematic review. NeuroImage , 333:121877, 2026. [33] Haifan Gong, Huixian Liu, Yitao Wang, Xiaoling Liu, Xiang Wan, Qiao Shi, and Haofeng Li. Fetal Cerebellum Landmark Detection Based on 3D MRI: Method and Benchmark. IEEE Journal of Biomedical and Health Informatics , 29(8):5712–5721, 2025. [34] Jean-Bastien Grill, Florian Strub, Florent Altché, Corentin Tallec, Pierre H. Richemond, Elena Buchatskaya, Carl Doersch, Bernardo Avila Pires, Zhaohan Daniel Guo, Mohammad Gheshlaghi Azar, Bilal Piot, Koray Kavukcuoglu, Rémi Munos, and Michal Valko. Bootstrap your own latent: A new approach to self-supervised Learning. In Advances in Neural Information Processing Systems (NeurIPS) , pages 21271–21284, 2020. [35] Francesco Guarnera, Alessia Rondinella, Elena Crispino, Giulia Russo, Clara Di Lorenzo, Davide Maimone, Francesco Pappalardo, and Sebastiano Battiato. MSLesSeg: baseline and benchmarking of a new Multiple Sclerosis Lesion Segmentation dataset. Scientific Data , 12(1):920, 2025. [36] Constantin Ulrich Harsy, Tassilo Wald, Karol Gotkowski, et al. nnFoundation: 3D Foundation Models for Radiology. arXiv preprint arXiv:2609.26924, 2026. [37] Ali Hatamizadeh, Yejin Choi, and Jan Kautz. Gated DeltaNet-2: Decoupling erase and write in linear attention. In Advances in Neural Information Processing Systems (NeurIPS) , 2026. [38] Kaiming He, Xinlei Chen, Saining Xie, Yanghao Li, Piotr Dollár, and Ross Girshick. Masked Autoencoders Are Scalable Vision Learners. In 2022 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) ,pages 15979–15988, 2022. [39] Keller Jordan, Yuchen Jin, Vlado Boza, Jiacheng You, Franz Cesista, Laker Newhouse, and Jeremy Bernstein. Muon: An optimizer for hidden layers in neural networks. https://kellerjordan.github.io/posts/muon/ ,2024. [40] Emily Kaczmarek, Justin Szeto, Brennan Nichyporuk, and Tal Arbel. Building a general SimCLR self-supervised foundation model across neurological diseases to advance 3D brain MRI diagnoses. In Proceedings of the IEEE/CVF International Conference on Computer Vision Workshops (ICCVW) , pages 1321–1330, 2025. 
+
+12 [41] Kimi Team. Kimi Linear: An Expressive, Efficient Attention Architecture. arXiv preprint arXiv:2510.26692 ,2025. [42] Akhil Kondepudi, Akshay Rao, Chenhui Zhao, Yiwei Lyu, Samir Harake, Soumyanil Banerjee, Jacob Ogle, Rushikesh Joshi, Anna-Katharina Meissner, Xinhai Hou, Cheng Jiang, Asadur Chowdury, Ashok Srinivasan, Brian Athey, Vikas Gulani, Aditya Pandey, Honglak Lee, and Todd Hollon. Health system learning enables generalist neuroimaging models. Nature Medicine , 32(8):2831–2837, 2026. [43] Hugo J. Kuijf, Adria Casamitjana, D. Louis Collins, Mahsa Dadar, Achilleas Georgiou, Mohsen Ghafoorian, Dakai Jin, April Khademi, Jesse Knight, Hongwei Li, et al. Standardized Assessment of Automatic Segmentation of White Matter Hyperintensities and Results of the WMH Segmentation Challenge. IEEE Transactions on Medical Imaging , 38(11):2556–2568, 2019. [44] Aakash Lahoti, Kevin Y. Li, Berlin Chen, Caitlin Wang, Aviv Bick, J. Zico Kolter, Tri Dao, and Albert Gu. Mamba-3: Improved sequence modeling using state space principles. In International Conference on Learning Representations (ICLR) , 2026. [45] Percy Liang, Rishi Bommasani, Tony Lee, Dimitris Tsipras, Dilara Soylu, Michihiro Yasunaga, Yian Zhang, Deepak Narayanan, Yuhuai Wu, Ananya Kumar, et al. Holistic evaluation of language models. Transactions on Machine Learning Research , 2023. [46] Sook-Lei Liew, Bethany P. Tavenner, Miranda R. Donnelly, Artemis Zavaliangos-Petropulu, Jessica N. Jeong, Giuseppe Barisano, et al. A large, curated, open-source stroke neuroimaging dataset to improve lesion segmentation algorithms. Scientific Data , 9:320, 2022. [47] Chengcai Liu, Haolin Sang, Xingyu Huang, Yi Wu, Chenghao Wang, Weiqiang Wu, Guangjian Zeng, Jie Tian, and Shuo Wang. LAD: Learnable anisotropic deformation for 3D medical image analysis. In Medical Image Computing and Computer Assisted Intervention – MICCAI 2026 , pages 184–193. Springer Nature Switzerland, 2026. [48] Dong C. Liu and Jorge Nocedal. On the limited memory BFGS method for large scale optimization. Mathematical Programming , 45(1–3):503–528, 1989. [49] Peirong Liu, Oula Puonti, Xiaoling Hu, Karthik Gopinath, Annabel Sorby-Adams, Daniel C. Alexander, W. Taylor Kimberly, and Juan E. Iglesias. A Modality-agnostic Multi-task Foundation Model for Human Brain Imaging. arXiv preprint arXiv:2509.00549, 2025. [50] Ilya Loshchilov and Frank Hutter. Decoupled Weight Decay Regularization. In International Conference on Learning Representations (ICLR) , 2019. [51] Meng Lou, Hanning Ying, Xiaoqing Liu, Hong-Yu Zhou, Yuqin Zhang, and Yizhou Yu. SDR-Former: A Siamese Dual-Resolution Transformer for liver lesion classification using 3D multi-phase imaging. Neural Networks , 185: 107228, 2025. [52] Beatriz Luna. PETfrog, 2020. OpenNeuro dataset ds002385, version 1.0.1. [53] Fabian Mager and Lars Kai Hansen. Contrastive Joint-Embedding Prediction for Representation Learning in Structural MRI. arXiv preprint arXiv:2607.11962, 2026. [54] Daniel S. Marcus, Tracy H. Wang, Jamie Parker, John G. Csernansky, John C. Morris, and Randy L. Buckner. Open Access Series of Imaging Studies (OASIS): Cross-sectional MRI Data in Young, Middle Aged, Nondemented, and Demented Older Adults. Journal of Cognitive Neuroscience , 19(9):1498–1507, 2007. [55] Daniel S. Marcus, Anthony F. Fotenos, John G. Csernansky, John C. Morris, and Randy L. Buckner. Open Access Series of Imaging Studies: Longitudinal MRI Data in Nondemented and Demented Older Adults. Journal of Cognitive Neuroscience , 22(12):2677–2684, 2010. [56] Moona Mazher, Abdul Qayyum, Steven A. Niederer, and Daniel C. Alexander. BrainNext: A General-Purpose Self-Supervised Foundation Model for Brain MRI Analysis. arXiv preprint arXiv:2607.17782, 2026. [57] Maxime Oquab, Timothée Darcet, Théo Moutakanni, Huy Vo, Marc Szafraniec, Vasil Khalidov, Pierre Fernandez, Daniel Haziza, Francisco Massa, Alaaeldin El-Nouby, et al. DINOv2: Learning robust visual features without supervision. Transactions on Machine Learning Research , 2024. [58] Danielle F. Pace, Hannah T. M. Contreras, Jennifer Romanowicz, Shruti Ghelani, Imon Rahaman, Yue Zhang, Patricia Gao, Mohammad Imrul Jubair, Tom Yeh, Polina Golland, et al. HVSMR-2.0: A 3D cardiovascular MR dataset for whole-heart segmentation in congenital heart disease. Scientific Data , 11(1):721, 2024. [59] Han Peng, Weikang Gong, Christian F Beckmann, Andrea Vedaldi, and Stephen M Smith. Accurate brain age prediction with lightweight deep neural networks. Medical Image Analysis , 68:101871, 2021. [60] Zelin Qiu, Xi Wang, Zhuoyao Xie, et al. Large-scale multi-sequence pretraining for generalizable MRI analysis in versatile clinical applications. Nature Biomedical Engineering , 2026. [61] David W Romero, Anna Kuzina, Erik J Bekkers, Jakub M Tomczak, and Mark Hoogendoorn. CKConv: Continuous kernel convolution for sequential data. In International Conference on Learning Representations (ICLR) , 2022. [62] Rasmus Rothe, Radu Timofte, and Luc Van Gool. Deep expectation of real and apparent age from a single image 
+
+13 without facial landmarks. International Journal of Computer Vision , 126(2–4):144–157, 2018. [63] Jeffrey D. Rudie, Rachit Saluja, David A. Weiss, Pierre Nedelec, Evan Calabrese, John B. Colby, Benjamin Laguna, John Mongan, Steve Braunstein, Christopher P. Hess, et al. The University of California San Francisco Brain Metastases Stereotactic Radiosurgery (UCSF-BMSR) MRI Dataset. Radiology: Artificial Intelligence , 6(2): e230126, 2024. [64] Hans Sagan. Space-Filling Curves . Springer-Verlag, New York, 1994. [65] Jonathan Shapey, Aaron Kujawa, Reuben Dorent, Guotai Wang, Alexis Dimitriadis, Diana Grishchuk, Ian Paddick, Neil Kitchen, Robert Bradford, Shakeel R. Saeed, et al. Segmentation of vestibular schwannoma from MRI, an open annotated dataset and baseline algorithm. Scientific Data , 8(1):286, 2021. [66] Oriane Siméoni, Huy V. Vo, Maximilian Seitzer, et al. DINOv3. Transactions on Machine Learning Research ,2026. arXiv:2508.10104. [67] Roberto Souza, Oeslle Lucena, Julia Garrafa, David Gobbi, Marina Saluzzi, Simone Appenzeller, Letícia Rittner, Richard Frayne, and Roberto Lotufo. An open, multi-vendor, multi-field-strength brain MR dataset and analysis of publicly available skull stripping methods agreement. NeuroImage , 170:482–494, 2018. [68] Ivan Štajduhar, Mihaela Mamula, Damir Miletić, and Gözde Ünal. Semi-automated detection of anterior cruciate ligament injury from MRI. Computer Methods and Programs in Biomedicine , 140:151–164, 2017. [69] Cathie Sudlow, John Gallacher, Naomi Allen, Valerie Beral, Paul Burton, John Danesh, et al. UK Biobank: An open access resource for identifying the causes of a wide range of complex diseases of middle and old age. PLOS Medicine , 12(3):e1001779, 2015. [70] Nima Tajbakhsh, Laura Jeyaseelan, Qian Li, Jeffrey N. Chiang, Zhihao Wu, and Xiaowei Ding. Embracing imperfect datasets: A review of deep learning solutions for medical image segmentation. Medical Image Analysis ,63:101693, 2020. [71] Divyanshu Tak, Biniam A. Garomsa, Anna Zapaishchykova, et al. A generalizable foundation model for analysis of human brain MRI. Nature Neuroscience , 29(4):945–956, 2026. [72] The ADHD-200 Consortium. The ADHD-200 consortium: A model to advance the translational potential of neuroimaging in clinical neuroscience. Frontiers in Systems Neuroscience , 6:62, 2012. [73] Aaron van den Oord, Yazhe Li, and Oriol Vinyals. Representation learning with contrastive predictive coding, 2018. [74] Jasper W. van der Graaf, Miranda L. van Hooff, Constantinus F. M. Buckens, Matthieu Rutten, Job L. C. van Susante, Robert Jan Kroeze, Marinus de Kleuver, Bram van Ginneken, and Nikolas Lessmann. Lumbar spine segmentation in MR images: a dataset and a public benchmark. Scientific Data , 11(1):264, 2024. [75] Tassilo Wald, Constantin Ulrich, Stanislav Lukyanenko, Andrei Goncharov, Alberto Paderno, Maximilian Miller, Leander Maerkisch, Paul Jaeger, and Klaus Maier-Hein. Revisiting MAE pre-training for 3D medical image segmentation. In 2025 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 5186–5196, 2025. [76] Tassilo Wald, Constantin Ulrich, Jonathan Suprijadi, Sebastian Ziegler, Michal Nohel, Robin Peretzke, Gregor Köhler, and Klaus Maier-Hein. An OpenMind for 3D Medical Vision Self-supervised Learning. In 2025 IEEE/CVF International Conference on Computer Vision (ICCV) , pages 23839–23879, 2025. [77] Tassilo Wald, Saikat Roy, Fabian Isensee, Constantin Ulrich, Sebastian Ziegler, Dasha Trofimova, Raphael Stock, Michael Baumgartner, Gregor Köhler, and Klaus Maier-Hein. Primus: Enforcing attention usage for 3D medical image segmentation. Transactions on Machine Learning Research (TMLR) , 2026. [78] Mo Wang, Wenhao Ye, Junfeng Xia, Minghao Xu, Hongkai Wen, and Quanying Liu. FlexiBrain: Resolution-Agnostic Voxel-Level Encoding for Native fMRI. In Computer Vision – ECCV 2026 , pages 432–449, Cham, 2026. Springer Nature Switzerland. [79] Dongtao Wei, Kaixiang Zhuang, Lei Ai, Qunlin Chen, Wenjing Yang, Wei Liu, Kangcheng Wang, Jiangzhou Sun, and Jiang Qiu. Structural and functional brain scans from the cross-sectional Southwest University adult lifespan dataset. Scientific Data , 5(1):180134, 2018. [80] Manuel Wiesenfarth, Annika Reinke, Bennett A. Landman, Matthias Eisenmann, Laura Aguilera Saiz, M. Jorge Cardoso, Lena Maier-Hein, and Annette Kopp-Schneider. Methods and open-source toolkit for analyzing and visualizing challenge results. Scientific Reports , 11:2369, 2021. [81] Zhaohu Xing, Tian Ye, Yijun Yang, Guang Liu, and Lei Zhu. SegMamba: Long-range sequential modeling mamba for 3D medical image segmentation. In Medical Image Computing and Computer Assisted Intervention (MICCAI) , pages 578–588, 2024. [82] Kaiyuan Yang, Fabio Musio, Yihui Ma, Norman Juchler, Johannes C. Paetzold, Rami Al-Maskari, Luciano Höher, Hongwei Bran Li, Ibrahim Ethem Hamamci, Anjany Sekuboyina, et al. The TopCoW Challenge — Topology-Aware Circle of Willis Segmentation for CT and MR Angiography. NEJM AI , 3(8):AIdbp2500994, 2026. [83] Xi-Nian Zuo, Jeffrey S Anderson, Pierre Bellec, et al. An open science resource for establishing reliability and 
+
+14 reproducibility in functional connectomics. Scientific Data , 1(1):140049, 2014. 
+
+15 Supplementary Material 
+
+This supplementary material contains: • Sec. A, Implementation details : the grain schedule of pretraining, the random search over the settings of the objective, and the hyperparameters of the three sizes. • Sec. B, Datasets : the sources of the pretraining pool, how it is built, and the 33 tasks of the benchmark. • Sec. C, Evaluation details : how each encoder is read, the volume-level probes, the light probe of the dense tasks, and the win rate with its robustness. • Sec. D, Ablation details : how the ablation encoders are trained and read, and further ablations on the pretraining loss, the linear-attention layer, the reading grain and the curve. • Sec. E, Selective fine reading : the procedure, its cost and the results for the three sizes. 
+
+## A Implementation details 
+
+Tab. 5 lists the hyperparameters of the three sizes, of the objective and of the dense probe. 
+
+Table 5 Hyperparameters of the three sizes of Horus, of multi-grain LeJEPA and of the dense probe. 
+
+Left: the encoder and the pretraining of each size, then the settings the three sizes share. Attention: which blocks are full-attention blocks, the others are GDN-2 layers; Grain stages: stages of the grain schedule of Sec. A that the size is trained on. Right: views and objective of multi-grain LeJEPA ( d: encoder width; level weights wℓ and λ as in Eq. (2)), and the light probe of the dense tasks, the same for every encoder. λ, the level weights and the augmentation strengths are unrounded because they come from the random search of Sec. A: 12 runs of 760 training iterations at width 512.                                                                                           
+
+> Horus-1024/8 Horus-1024/16 Horus-2048/8 Shared by the three sizes Encoder Views and objective
+> Width, blocks 1024, 8 1024, 16 2048, 8 Boxes 2 global (50–100% of the foreground box), 6 local (3–8 cells) Heads 16 ×64 16 ×64 32 ×64 Views 2 per box, up to 4,096 cells each Attention every 4th every 4th every 2nd Box jitter shift up to 0.25 of the side, scale eu,|u| ≤ 0.25 Parameters 121.3M 238.5M 464.0M Intensity gamma 0.19, scale 0.063, shift 0.032, noise 0.013
+> Pretraining Thick slices probability 0.3, slabs of 4 or 8 mm Initialization Horus-1024/16, blocks 1–8 random random Masking cubes of 1–2 cells, 20–50% of one view Peak learning rate 4×10 −44×10 −42×10 −4Level weights view 0.16, cube 2 30.26, cube 4 30.26, Warmup steps 20 300 300 volume 0.16, session 0.16 Grain stages last only all 7 all 7 SIGReg [8] λ= 0 .076; 256 directions, 17 points Iterations 2,600 24,000 23,750 Projection heads 2d→1024 →1024 →64
+> Shared Dense probe, every encoder
+> Kernel 16 cubic B-splines per axis, 16 mm cells Maps LayerNorm per cell, BatchNorm, 1 ×1 to 64 channels Curves raster, Morton, Hilbert; 48 cube symmetries Grid one ∼2 mm grid on the annotation, maps summed Optimizer Muon [39] (block matrices), AdamW [50] Heads linear, or 2 ×[3 3conv, InstanceNorm, LeakyReLU] Regularization weight decay 0.05, gradient clip 1.0 Selection head and maps on validation, per encoder and task Learning rate constant, then ×0.3 on plateaus, three times Training 2,000 iterations, AdamW 10 −3, weight decay 0.01 Batch up to 96 scans, 262,144 cells of 16 mm Schedule warm-up 15%, cosine to 0 Sampling by dataset and modality, share ∝n0.5Crops 80 3grid points, batch 2, 1/3 on foreground
+
+Grain schedule. Each pretraining iteration uses one grain, taken from a fixed cycle that grows in seven stages: 16 mm only, then {16 , 8}, {16 , 8, 8}, {16 , 8, 8, 4}, {16 , 8, 8, 4, 4}, {16 , 8, 8, 4, 4, 2} and {16 , 8, 8, 4, 4, 2, 2} mm, so the 16 mm grain keeps a share of the iterations at every stage. A stage ends when the loss on its finest grain stops falling: it drops by less than 3% per 1,000 iterations between two windows of 250 iterations, at two checks in a row. After the last stage, the same rule on the loss of the whole cycle multiplies the learning rate by 0.3, three times; then the pretraining ends. Horus-2048/8 follows the same schedule. Horus-1024/8 starts from the first 8 blocks of the trained Horus-1024/16 and trains for 2,600 iterations of the last stage. 
+
+Random search. The objective has eight settings that interact: λ, the ratio of the global to the cube weights, masking ratio and cube size, global and local box sizes, augmentation strength and data mix. A grid over them is out of reach, so we ran twelve runs of 760 iterations at width 512 and depth 8, each drawing all eight at once ( λ log-uniform in [0 .02 , 0.1], weight ratio log-uniform in [0 .25 , 4]). Each run is scored by probes on seven volume-level tasks, on subjects outside every test split, and by glioma segmentation Dice on validation subjects. We kept the run that is best on both (probe score 0.444, Dice 0.340). Neither λ nor the weight ratio ranks the runs (Spearman |ρ| ≤ 0.2 on both scores). The three runs best on Dice give each cube level 0.18–0.26 of the loss, while runs below 0.12 or above 0.31 stay under 0.30 Dice. The chosen run leads the next two by less than the gap between two seeds of one configuration (0.33 and 0.29 Dice), so the search finds a region of good settings rather than an optimum. 16 B Datasets 
+
+Pretraining pool. Tab. 6 lists the five sources of the pool, with volumes and subjects counted after the removals described below. Subjects do not repeat across sources, so the per-source subject counts add up to 136,864. MR-RATE [31] holds 72% of the volumes, all from one hospital. FOMO300K [20] holds most of the rest, in 33 cohorts with 14 kinds of series. SALD [79], PETfrog [52] and CoRR [83] are small and contain only T1-weighted volumes. We download only the NYU_2 site of CoRR; its other sites enter through the copy that FOMO300K redistributes. Most volumes are anisotropic, and their coarsest axis ranges up to several millimeters (Fig. 6). 0.2 0.5 1 2 5 10 
+
+voxel spacing (mm) 
+
+010 20 30 40 
+
+> volumes (%)
+> median 1.8 mm p99 6.8 mm
+
+fi nest axis coarsest axis 1 2 5 10 20 
+
+coarsest / fi nest 
+
+020 40 60 80 100  
+
+> volumes above (%)
+> 57%
+> Figure 6
+
+The pretraining volumes are read at widely different, often anisotropic spacings. Left: spacing of the finest and coarsest voxel axis of each of the 977,613 volumes of the pool (Tab. 1); the coarsest axis has a median of 1.8 mm and a 99th percentile of 6.8 mm. Right: share of volumes whose coarsest spacing exceeds the finest by more than a given factor; 57% exceed a factor of two.  
+
+> Table 6
+
+Pretraining pool: 977,613 brain MRI volumes of 136,864 subjects from five public sources, one row per source, counted after removing every benchmark subject and every repeated scan (Sec. B). Tab. 6a: T1c: contrast-enhanced T1w; –: none. aAngiography. bNine other contrasts. Tab. 6b: no subject is in two sources; NC: non-commercial. cCC BY-NC-SA 4.0, with a data use agreement for some cohorts; MR-RATE: non-commercial. Sites as stated by the sources (SALD: Southwest University; PETfrog: not stated; CoRR: the NYU_2 site, the other CoRR sites enter through FOMO300K); access as stated by the provider (PETfrog: OpenNeuro ds002385).                                                          
+
+> Source T1w T2w FLAIR DWI SWI T1c Other Total MR-RATE [31] 258,455 194,822 178,512 –72,933 –164 a704,886 FOMO300K [20] 76,775 32,286 18,349 104,798 –12,127 27,417 b271,752 SALD [79] 494 ––––––494 PETfrog [52] 254 ––––––254 CoRR [83] 227 ––––––227 Pool 336,205 227,108 196,861 104,798 72,933 12,127 27,581 977,613
+> (a)
+
+Volumes per contrast.                     
+
+> Source Subj. Sites Access MR-RATE [31] 83,393 1 hospital gated, NC FOMO300K [20] 52,728 33 cohorts gated, NC c
+> SALD [79] 494 1 site open (INDI) PETfrog [52] 149 –open (OpenNeuro) CoRR [83] 100 NYU_2 open (INDI) Pool 136,864
+> (b)
+
+Subjects and provenance. 
+
+How the pool is built. The pool excludes every benchmark subject and holds each scan once (Sec. 4.1). From MR-RATE we keep only the brain series; its spine and body series, reports and labels are not used. FOMO300K series are kept by contrast as listed in Tab. 6, diffusion-weighted volumes included. Identical images that carry different IDs are kept once. FOMO300K redistributes copies of other public datasets. Each copy is matched to its original by subject ID and dropped; for CoRR, the NYU_2 subjects of the FOMO300K copy are removed. Image matching removes the copies that IDs miss: 15 ABIDE-I [27] subjects in the ADHD-200 [72] cohort of FOMO300K, 87 ABIDE-I subjects in CoRR NYU_2, and the UPENN-GBM [6, 7] subjects in the BraTS [13] and Medical Segmentation Decathlon [4] cohorts of FOMO300K. Each volume is then reoriented to the closest RAS orientation and divided by the 99th percentile of its positive voxels (x/p99); it is not resampled, cropped or registered. 
+
+Benchmark. Tab. 7 describes the 33 tasks of the 20 benchmark datasets: sequences, split sizes, spacing, size and target. Four datasets have an official test set, which stays fixed: MSLesSeg [35], WMH2017 [43], 17 Table 7 Benchmark tasks and datasets. One row per task and dataset, with the same rows as the benchmark tables. Seq.: input sequences, most frequent first. Subj., Vol.: subjects and volumes used. Train/Val/Test: subjects in the first split. Spacing: median spacing of the finest / coarsest voxel axis, one number when they coincide. Size: median size in voxels. Spacing and size are given along the voxel axes of each volume, not along anatomical axes. Target: binary and ordinal labels as subjects per class; regressions as mean ± standard deviation over subjects; survival as events over subjects and median overall survival (OS) in days; segmentation as the number of foreground classes, the median foreground volume per subject and, for lesion tasks, the median number of lesions per subject, counted as 26-connected components; les.: lesions; bal. acc.: balanced accuracy. †The official test set is kept fixed; elsewhere the five splits re-split the subjects. Dense tasks train on at most 400 training and 100 validation volumes and test on all test volumes; mask statistics use every volume, so for stroke they cover all its volumes. UPENN-GBM gives survival only for deceased patients, so every subject is an event. OASIS-2 subjects are labeled at their first visit. Pfirrmann grades range from 1 to 5. Abbreviations in Tabs. 2 and 3: Dem.: dementia; Grade: WHO grade; Surv.: survival; Load: MS load (MSLesSeg) and WMH load (WMH2017); Hern.: herniation; Pfirr.: Pfirrmann; PCa: prostate cancer; Lesion: liver lesion (LLD-MMRI) and prostate lesion (Prostate158); MS: MS lesions; Mets: metastases; CoW: Circle of Willis; VS: VS + cochlea; Fetal: fetal landmarks; Zones: prostate zones; Bladder: bladder tumor. 
+
+Task Dataset Seq. Subj. Vol. Train/Val/Test Spacing (mm) Size (vox) Target Metric 
+
+Brain, volume-level tasks 
+
+Age CC-359 [67] T1w 359 359 251/36/72 1 192 ×256 ×256 53.5 ± 7.8 y MAE (years) Sex CC-359 [67] T1w 359 359 251/36/72 1 192 ×256 ×256 F 183 / M 176 AUROC Autism ABIDE-I [27] T1w 1,102 1,102 772/110/220 1 / 1.2 160 ×256 ×256 ASD 531 / TC 571 AUROC Dementia, single visit OASIS-1 [54] T1w 105 105 73/11/21 1 / 1.25 256 ×256 ×128 CDR >0 37 / CDR 0 68 AUROC Dementia, longitudinal OASIS-2 [55] T1w 150 373 105/15/30 1 / 1.25 256 ×256 ×128 CDR >0 65 / CDR 0 85 AUROC IDH UCSF-PDGM [14, 15] FLAIR/T1w/T1c/T2w 495 2,004 347/49/99 1 240 ×240 ×155 mut. 103 / wt 392 AUROC WHO grade UCSF-PDGM [14, 15] FLAIR/T1w/T1c/T2w 495 2,004 347/49/99 1 240 ×240 ×155 grade 2–4: 56/43/396 QWK NIHSS SOOP [1] FLAIR/T1w 1,106 2,212 770/120/216 0.49 / 0.9 336 ×480 ×512 8.0 ± 7.9 MAE (points) mRS-90 SOOP [1] FLAIR/T1w 738 1,476 516/75/147 0.49 / 0.9 336 ×448 ×400 mRS 0–6: 112/167/ 106/109/147/54/43 QWK Survival, glioma UCSF-PDGM [14, 15] FLAIR/T1w/T1c/T2w 494 2,000 346/49/99 1 240 ×240 ×155 247/494 events, OS 421 d C-index Survival, GBM UPENN-GBM [6, 7] FLAIR/T1w/T1c/T2w 585 2,340 406/60/119 1 240 ×240 ×155 585/585 events, OS 390 d C-index MS load MSLesSeg [35] † FLAIR/T1w/T2w 75 342 45/8/22 1 182 ×218 ×182 10.8 ± 13.0 ml MAE (ml) WMH load WMH2017 [43] † FLAIR/T1w 170 340 43/17/110 0.98 / 3 232 ×256 ×48 16.9 ± 21.6 ml MAE (ml) 
+
+Brain, dense tasks 
+
+WMH WMH2017 [43] † FLAIR/T1w 170 340 43/17/110 0.98 / 3 232 ×256 ×48 1 class, 11.2 ml, 57 les. Dice MS lesions MSLesSeg [35] † FLAIR 75 114 45/8/22 1 182 ×218 ×182 1 class, 5.4 ml, 25 les. Dice Glioma UCSF-PDGM [14, 15] FLAIR/T1w/T1c/T2w 495 2,004 347/49/99 1 240 ×240 ×155 1 class, 81.8 ml, 1 les. Dice Stroke SOOP [1] T1w/FLAIR 1,441 2,777 1,010/144/287 0.49 / 0.9 336 ×512 ×512 1 class, 10.0 ml, 3 les. Dice Metastases UCSF-BMSR [63] T1c 314 461 219/32/63 0.86 / 1.5 256 ×256 ×106 1 class, 3.0 ml, 4 les. Dice HIE BONBID-HIE [9] † ADC 133 133 76/13/44 1.38 / 2.2 160 ×160 ×45 1 class, 2.8 ml, 6 les. Dice Circle of Willis TopCoW [82] TOF-MRA 125 125 88/12/25 0.3 / 0.6 480 ×580 ×186 13 classes, 2.8 ml Dice VS + cochlea crossMoDA [28, 65] T1c 105 105 73/11/21 0.82 / 1.5 256 ×256 ×50 2 classes, 1.6 ml Dice Fetal landmarks LFC [33] † T2w 180 180 102/18/60 0.6 153 ×184 ×160 6 points MRE (mm) 
+
+Body, volume-level tasks 
+
+Modic SPIDER [74] T2w/T1w 218 447 152/22/44 0.59 / 3.31 25 ×448 ×424 yes 149 / no 69 AUROC Herniation SPIDER [74] T2w/T1w 218 447 152/22/44 0.59 / 3.31 25 ×448 ×424 yes 65 / no 153 AUROC Pfirrmann SPIDER [74] T2w/T1w 218 447 152/22/44 0.59 / 3.31 25 ×448 ×424 grade 1–5: 10/9/50/ 54/95 QWK ACL tear KneeMRI [68] PDw 909 917 637/91/181 0.56 / 3.6 320 ×320 ×31 683/171/55 (intact/partial/full) QWK Prostate cancer Prostate158 [2, 3] ADC/T2w 139 278 98/14/27 0.4 / 3 270 ×270 ×25 cancer 82 / none 57 AUROC Liver lesion LLD-MMRI [51] T1c/T1w/DWI/T2w 498 3,984 348/50/100 0.78 / 3.5 91 ×91 ×17 7 classes, 46–157 each bal. acc. 
+
+Body, dense tasks 
+
+Spine SPIDER [74] T2w/T1w 218 447 152/22/44 0.59 / 3.31 25 ×448 ×424 19 classes, 351.8 ml Dice Prostate zones Prostate158 [2, 3] T2w 139 139 98/14/27 0.4 / 3 270 ×270 ×25 2 classes, 52.4 ml Dice Prostate lesion Prostate158 [2, 3] ADC 82 82 58/8/16 0.4 / 3 270 ×270 ×24 1 class, 1.6 ml, 1 les. Dice Bladder tumor FedBCa [16] T2w 221 221 155/22/44 0.62 / 3.5 320 ×320 ×23 1 class, 4.9 ml Dice Heart HVSMR-2.0 [58] SSFP 40 40 28/5/7 0.66 / 0.75 512 ×403 ×160 8 classes, 150.2 ml Dice 
+
+BONBID-HIE [9] and the fetal brain LFC [33]. Five datasets are in the training data of another foundation model, possibly with test subjects: OASIS-1 [54], OASIS-2 [55], ABIDE-I [27], UPENN-GBM [6, 7] and SOOP [1]. 
+
+## C Evaluation details 
+
+Each encoder reads a volume as the code of its repository does. The probes then apply the same summaries, heads and selection to every encoder (Sec. 4.1). Tab. 8 lists the inputs and the feature maps read. 
+
+Summaries. Each layer we read gives a feature map: one feature vector per spatial position (a voxel of 18 Table 8 How each encoder is run for the volume-level probes. Every encoder keeps the preprocessing and the input of its repository; the summaries, the heads and their selection are the same for all (Sec. C). RAS: reoriented to RAS. Spacing: voxel size given to the encoder (native: not resampled; resized: the volume is resized to the input size). Input: what one forward pass reads (crop: centered on the foreground; SW: sliding window of the downstream code, maps stitched). Maps read: feature maps summarized by the probes, by stride in input voxels or by depth (depth quartiles: blocks at 1/4, 1/2, 3/4 and the end). Emb.: global embedding defined by the repository. aOver voxels above 0, background filled with noise. bIntensities [ −1000 , 1000] mapped to [0 , 1], the repository default. cOver the voxels other than 0. dBias field correction, rigid registration to a 1 mm template and skull stripping, then resized to 96 3. eDivided by the 99th percentile of the voxels above 0. ∗Pretraining included body scans.                                                                                         
+
+> Encoder RAS Spacing Intensity Input Maps read Emb.
+> CNN
+> MedicalNet ∗arXiv’19 –resized z-score avolume at 56 ×448 ×448 stride 8 ✓
+> nnFoundation CNN ∗arXiv’26 –native z-score crop 192 3+ SW strides 16, 32 ✓
+> OpenMind SimCLR, MAE ICCV’25 –1 mm z-score crop 160 3+ SW strides 16, 32 ✓
+> FOMO26 MICCAI’26 ✓native z-score central crop 160 3strides 16, 32 ✓
+> Swin transformer
+> BSF-UKB MedIA’24 ✓native window bSW 96 3strides 16, 32 ✓
+> BSF-ATLAS MedIA’24 –resized raw volume at 96 3strides 16, 32 ✓
+> MARS ∗Nat. BME’26 ✓1 mm z-score ccrop 96 3+ SW strides 16, 32 ✓
+> ViT
+> BrainIAC Nat. Neuro.’26 –resized dz-score volume at 96 3depth quartiles ✓
+> OpenMind Primus-M ICCV’25 –1 mm z-score crop 160 3+ SW depth quartiles ✓
+> nnFoundation ViT ∗arXiv’26 –native z-score crop 192 3+ SW depth quartiles ✓
+> Horus: hybrid linear attention
+> Horus –native /p99 evolume, 16 and 8 mm cells depth quartiles –
+
+a CNN stage, or a token of a transformer or of Horus). The probes do not take the map as input, but a fixed-length summary of it. There are three summaries: the mean of the vectors; the mean concatenated with their per-channel standard deviation; and the mean concatenated with the square root of their covariance, projected on its 64 leading principal directions. The principal directions are estimated on volumes of tuning subjects, which belong to no split’s test set. For every encoder alike, the selection of Sec. 4.1 chooses among the summaries of each feature map alone, the summaries of all its maps concatenated, and the global embedding of its repository, if any. 
+
+Heads and selection. Two heads read each summary: a linear layer and an MLP with one hidden layer of 256 units, both fitted with full-batch L-BFGS [48]. The loss follows the target: class-balanced cross-entropy for classification, CORAL [17] for ordinal grades, binned soft labels for regression [59, 62] and the Cox partial likelihood [24] for survival. The summary, the head and the L2 weight (7 values from 10 −5 to 10) are chosen together on the validation split and evaluated once on test. On a small dataset, the 10% validation split holds only a few subjects. When it has fewer than 25, the choice is made by 3-fold cross-validation on the training and validation subjects together, and the chosen head is refitted on both. The rule is the same for every encoder and never reads the test split. 
+
+Sliding window. When a repository’s official input is a single crop, we also run the sliding window of its downstream code (window of the recommended patch size, 50% overlap, Gaussian weights) and stitch the window maps on the feature grid of the padded volume, so that the probes can also read the whole volume. 
+
+Dense probe. The dense tasks of Tab. 3 are read by one light probe, the same for every encoder, trained on frozen feature maps in the style of Probe3D [29]. The probe never sees the image, so the score is the encoder’s alone. Each map gets a LayerNorm per cell, a BatchNorm and a 1 ×1 projection to 64 channels. The maps are then interpolated trilinearly to one grid of about 2 mm on the annotation and summed. The linear head is a 1 ×1 convolution to the classes; the convolutional head puts two 3 3 convolutions with instance normalization before it. The logits are interpolated to the voxels of the annotation. Each encoder is read through the maps it exposes: for the CNN and Swin encoders, the stages at strides 16 and 8; for the ViTs, the patch tokens with the blocks at a quarter, half and three quarters of the depth [29], and a copy pooled 2 ×; for MedicalNet [21], its stride-8 map; for Horus, its 16 and 8 mm cells. On the fine-detail tasks, the maps go down to 4 and 2 mm: these are the tasks whose targets are thinner than two 8 mm cells (WMH, MS lesions, metastases, Circle of Willis, VS + cochlea, prostate lesion) or are points (fetal 19 landmarks). The thickness is measured on the training labels as the diameter of the largest sphere inside the structure that holds the median target voxel: 8 to 14 mm on these lesion tasks, 25 to 32 mm on glioma, HIE, prostate zones and bladder tumor. The finer maps are strides 4 and 2 of the CNN and Swin encoders and the 4 and 2 mm cells of Horus, read on the whole volume. ViTs and MedicalNet have no finer map, and a map whose cells are under 1.75 mm is not used. For each encoder and task the head and the subset of maps are chosen on validation. Every head trains on the same crops (80 3 points of the 2 mm grid, batch 2, one third centered on a foreground voxel, no augmentation) in the same order, for 2,000 training iterations with AdamW [50] (learning rate 10 −3, weight decay 0.01, 15% warm-up, cosine decay). The loss is cross-entropy and soft Dice at the voxels of the annotation (fetal landmarks: spheres of 4 mm, error at the argmax). The best-validation checkpoint is tested once on the first split. 
+
+Win rate. On each task, an encoder beats another when its score is better by more than one standard error of the difference; its win rate is the share of the other encoders it beats, averaged over the tasks of a domain. The other encoders are those with a score on the task, the other two sizes of Horus included. Without the threshold, this is the mean win rate of HELM [45] and, with no ties, a rescaled mean rank [26]. The threshold counts differences within the noise of a task as ties, as in the significance rankings of challenges [80]. The share of encoders beaten lies between 0 and 1 whatever the metric, so every task weighs the same. For volume-level tasks, the standard error comes from the paired differences of the two encoders over the five splits (sd /√5). For dense tasks, tested on one split, and for tasks with an official fixed test set, it combines the two encoders’ standard errors over the test subjects (Dice: their 95% interval over subjects divided by 3.92; MAE and MRE: half-normal; AUROC and C-index: Hanley–McNeil) as √(s2 
+
+> a
+
++ s2 
+
+> b
+
+)/2, assuming a correlation of 0.5 between two encoders read on the same subjects. 
+
+How robust is the ranking? On volume-level tasks the order holds; on dense tasks the lead is within the noise of the benchmark (Tab. 9). At 0 and 2 standard errors, the three sizes of Horus keep the three highest volume-level win rates on the brain and on the body. Each size, ranked against the 11 other encoders only, keeps a volume-level win rate of 65 to 85. When the datasets are resampled with replacement (10,000 draws), a size of Horus has the highest volume-level win rate in 98% of the draws on the brain and 79% on the body, which has only four datasets. On dense tasks, a size of Horus is first in 68% of the draws on the brain and 61% on the body, OpenMind SimCLR and Primus-M in about a third. At 2 standard errors, OpenMind SimCLR ties Horus-1024/8 for first on the brain.  
+
+> Table 9
+
+Robustness of the win rate: the order holds on volume-level tasks; on dense tasks the lead is within the noise. Win rate (%): share of the other encoders that an encoder beats by more than a threshold, averaged over the tasks of a domain. 0, 1, 2 SE: threshold at 0, 1 (as in Tabs. 2 and 3) and 2 standard errors of the difference. vs. 11: each size of Horus against the 11 other encoders only, without the other two sizes, at 1 standard error. First: share of 10,000 draws of the datasets, with replacement, in which the encoder has the highest win rate (ties counted for each). Last row of each block: the best other encoder at 1 standard error.                                                                                      
+
+> Encoder 0 SE 1 SE 2 SE vs. 11 First (%) Volume, brain Horus-1024/8 79 69 55 80 0Horus-1024/16 83 75 57 83 20 Horus-2048/8 90 80 66 85 78 Primus-M 70 63 46 –3Volume, body Horus-1024/8 78 58 47 65 3Horus-1024/16 82 60 47 68 0Horus-2048/8 83 69 49 80 76 Primus-M 58 46 28 –13 Dense, brain Horus-1024/8 76 62 56 72 5Horus-1024/16 87 68 54 75 60 Horus-2048/8 74 61 50 70 3OpenMind SimCLR 72 64 56 –33 Dense, body Horus-1024/8 82 72 63 80 49 Horus-1024/16 82 68 57 78 12 Horus-2048/8 83 65 55 78 0Primus-M 75 68 58 –33
+
+20 D Ablation details 
+
+How are the ablation encoders trained? For Tabs. 4a and 4b, we train one encoder per variant with the recipe of Horus-1024/16 (width 1024, 16 blocks, attention every fourth block) for 3,000 training iterations, at the 16 mm grain only, on the same data. Only the ablated part changes, and each encoder reads the scans as in its training. 
+
+What does each embedding variant change? Kernel, native voxels is Horus. Conv3D on 1 mm applies the kernel to every scan after linear resampling to 1 mm. On that grid a 16 mm cell holds 16 3 voxels, so the kernel equals a convolutional patch embedding of 16 3 voxels on the 1 mm grid of OpenMind [76]; at 8 mm its weights are resized to 8 3 voxels. Conv3D, 16 native voxels embeds patches of 16 3 native voxels, whatever their spacing. This is the scheme of the nnFoundation ViT [36], which uses 8 3-voxel patches, at the 16-voxel side of our base cell. Its tokens change physical size with the scanner, and it is read at its own 16-voxel patch. The other two variants are read at 16 and 8 mm together, as the encoders of Tabs. 2 and 3: the token of each 8 mm cell with the token of its 16 mm parent. Fig. 7 shows the output of each tokenizer on six scans. WMH2017 FLAIR   
+
+> 1×1×3 mm
+> T1c, 3× thicker
+> 1×1×3 mm
+> UCSF-PDGM T1c
+> 1 mm
+> Prostate T2
+> 0.4×0.4×3 mm
+> Bladder T2
+> 0.6×0.6×3.6 mm
+> Heart SSFP
+> 0.9 mm
+> Image nnFoundation
+> ViT, patch emb.
+> Primus-M
+> patch emb.
+> MARS
+> Swin, patch emb.
+> OpenMind
+> SimCLR, stage 1
+> OpenMind
+> MAE, stage 1
+> nnFoundation
+> CNN, stage 1
+> Horus
+> 2 mm cells
+> Figure 7
+
+Patches of voxels stretch with the slice thickness; cells in millimeters do not. First principal component of the output of each tokenizer, before any block, fitted per scan (scans chosen by hand; annotations outlined). Columns: the patch embeddings of nnFoundation ViT [36] (8 3 native voxels, which span 8 ×24 mm on the 1×1×3 mm FLAIR), of Primus-M [77] (after resampling to 1 mm) and of MARS [60] (Swin, 2 3 voxels after resampling to 1 mm); the first stage (stride 2) of the three CNNs, which have no tokenizer and whose first component follows edges and texture; the 2 mm cells of Horus. Rows: a FLAIR scan of WMH; a T1c scan of glioma with every three slices averaged into one, and the same scan at 1 mm; T2 scans of prostate zones and bladder tumor; an SSFP scan of heart. The first component of a linear tokenizer is close to the local mean intensity: the maps show token footprints, not semantics, and part of the sharpness of Horus comes from its 2 mm cells, smaller than the 8 mm patches. 
+
+What does attention cost? Linear only has 16 GDN-2 [37] layers. Attention only is a ViT of 16 full-attention layers, the quadratic-cost reference. The hybrid has one full-attention layer in four. The parameter counts are within 5%. Cost is measured once for every variant, with the Horus-1024/16 architecture on one A100. A training iteration of 96 scans (forward and backward of the encoder, 24 sequences of 2,731 tokens per 21 GPU, times four GPUs) takes 7.7 GPU-seconds for the hybrid, 12.7 with attention only and 6.1 with GDN-2 layers only. One forward pass over 262,144 tokens, a scan read at 4 mm, takes 7.1, 24.5 and 1.3 s. FLOPs are counted from the layer shapes: 2 FLOPs per multiply-add of every matrix product, 4 L2d per attention layer over L tokens of width d, and 4 dkdv H per token for the GDN-2 recurrence, a lower bound for its chunked kernel. That forward pass costs 1,250, 4,618 and 127 TFLOP. A training iteration costs 406, 485 and 380 TFLOP: its short sequences make attention cheap in FLOPs, so the table reports its measured time instead. 
+
+Which linear-attention layer? GDN-2 [37] leads mLSTM [10] on Circle of Willis (63.7 against 62.7 Dice) and on prostate zones (80.0 against 78.7). mLSTM replaces the GDN-2 layers in the same hybrid, at the same cost within 10%. Both are trained for 7,000 training iterations at 16 mm with the recipe of Horus-1024/16, and read as in Tab. 4. Mamba-3 [44] in the same hybrid trails GDN-2 on the dense tasks. 
+
+How are the grain variants trained? The two variants of Tab. 4c continue the pretraining of Horus-1024/16 after 8,700 training iterations, all at 16 mm, from its full training state. Both run 1,500 more training iterations with the same recipe and learning rate, without decay. 16 mm only keeps the 16 mm grain. 16 and 8 mm 
+
+cycles the grain over 16, 8, 8 mm across training iterations, with global views read on the whole scan at 16 mm (Sec. 3.3). Neither variant sees 4 mm cells in training. 
+
+How are the ablations read? Every task of Tab. 4 is read by the same linear probe on the frozen tokens of the last block, with no selection of block or probe. For segmentation, the probe is a ridge regression on the cell token and on 4,096 random ReLU features of it. It is scored on the native voxels, as Dice on the validation set of the first split (17, 12, 11, 12 and 14 volumes for WMH, Circle of Willis, VS + cochlea, MS lesions and prostate zones). For IDH (163 subjects), we report the AUROC of one fixed linear head, cross-fitted over two halves of the subjects; with 35 IDH-mutant subjects it moves by about 1 point across subject permutations. 
+
+Multi-grain LeJEPA or another objective? Multi-grain LeJEPA leads I-JEPA and SimCLR on every task, and MAE on all four tasks once training continues to 7,000 iterations. For Tab. 10a, we train the encoder of Tabs. 4a and 4b with other objectives on the same views. I-JEPA [5] reads the unmasked views with an exponential moving average of the encoder and of the projection heads, whose momentum rises from 0 .996 to 1 over training on a cosine schedule, the values of the official I-JEPA configurations [5]. A predictor regresses its embeddings at every level of multi-grain LeJEPA, with a stop-gradient and no SIGReg. SimCLR [22] contrasts the two views of every box over the batch, without masks, with the InfoNCE loss [73] at temperature 0 .1, the default of the official SimCLR code [22]. MAE reconstructs the native voxels of the masked cells, normalized per cell, through a decoder that evaluates the same per-voxel B-spline basis as the embedding, so no voxel is resampled. MAE leads on WMH at 3,000 iterations, but does not keep the lead. Continued to 7,000 iterations, multi-grain LeJEPA improves (mean over WMH, Circle of Willis, MS lesions and IDH: 57.6, then 58.2), while MAE falls on every task (57.0, then 52.3).  
+
+> Table 10
+
+Ablation of the pretraining loss. Each row is an encoder trained with the recipe of Horus-1024/16 for 3,000 training iterations at 16 mm, on the same views; only the loss changes. All are read at 8 mm by the linear probes of Tab. 4, on validation: Dice, IDH in AUROC. Tab. 10a: multi-grain LeJEPA against three other objectives. Tab. 10b: one level of the loss removed at a time; underlined: the largest drop on each task, the level that matters most for it. Bold : best of each column. CoW: Circle of Willis; MS: MS lesions.                                             
+
+> (a) Objective.
+> WMH CoW MS IDH Multi-grain LeJEPA 47.6 61.3 46.2 75.4
+> I-JEPA (EMA teacher) 43.9 56.6 40.1 70.5 SimCLR 45.7 57.6 44.5 63.6 MAE (transposed kernel) 50.0 60.3 45.3 72.2
+> (b) Levels , one removed at a time.
+> WMH CoW MS IDH All levels 47.6 61.3 46.2 75.4 w/o view 43.4 58.0 45.5 68.9 w/o cubes 45.0 52.0 44.2 72.6 w/o volume 40.9 58.0 41.1 75.6
+> w/o session 42.6 58.0 41.6 74.1
+
+Does every level count? Yes: removing any one of the four levels lowers the Dice of the dense tasks (Tab. 10b), and each level matters most on the tasks that match its scale. Without the cubes, Circle of Willis loses 9.3 Dice; without the volume level, WMH and MS lesions lose 6.7 and 5.1; without the view level, IDH loses 6.5 AUROC. The session level is never the largest drop: it pairs contrasts from the same session, which no task here tests directly. 
+
+Do the reading grain and the curve matter? The grain does; the curve changes Dice by at most 0.3 22 points. On the nine volume-level probes of the brain, the score normalized between chance and the best model is 0.88 read at 16 mm, 0.92 at 8 mm, 0.95 at 16 and 8 mm together and 0.90 adding 4 and 2 mm (Horus-1024/8). Ordering the cells along raster, Morton or Hilbert curves changes the Dice of linear and MLP heads on WMH and Circle of Willis by at most 0.3 points. 
+
+## E Selective fine reading 
+
+Procedure. Nothing is trained or added. On the fine-detail tasks (Sec. C), each size of Horus keeps its frozen encoder and its head of Tab. 3 (maps at 16, 8, 4 and 2 mm; Horus-1024/8 on metastases has no 2 mm map, as in the table). Only the set of cells read at 4 and 2 mm changes. A 4 mm cell that is not read takes the token of its 8 mm parent, and a 2 mm cell the token of its 4 mm parent. The cells are selected and read in four stages. (i) Coarse pass. The whole scan is read at 16 and 8 mm. The head gives each 8 mm cell an uncertainty: one minus the highest class probability, at its maximum over the cell. (ii) Sparse pass. One 4 mm cell in four along each axis (a 16 mm lattice) is read in one sequence. The seeds are the 8 mm cells where the head, given these tokens, predicts foreground with probability above 0.5. (iii) Selection. The budget q is the share of 8 mm cells selected. It is spent in three rounds (one half, one quarter, one quarter). The first round selects the seeds, then the most uncertain cells. Each of the next two reads the selected cells at 4 mm, applies the head again, and selects the neighbours of the cells now predicted as foreground, then the most uncertain cells up to its share. The tokens of these rounds are used only for the selection. (iv) Final pass. All selected cells are read again at 4 mm in one sequence, each run of cells along the curve with 32 cells of context on each side. The most uncertain half of them is then read at 2 mm in the same way. The head predicts once on the composed maps. The threshold, the rounds, the lattice spacing, the half read at 2 mm and the context are set by hand, not tuned on validation. 
+
+Cost and gain. The 8 mm reading is the coarse pass alone; the dense reading also reads every cell at 4 and 2 mm. The cost of a selective reading is the number of tokens it computes at the four grains, sparse pass, selection rounds and context included, divided by the tokens of the dense reading. The 8 mm reading alone costs 0.8 to 3% (13% for Horus-1024/8 on metastases). The share of the gain is ( S − S8)/(Sdense − S8), where each S is a mean over the test scans of Tab. 3: 0 is the 8 mm score and 1 the dense score. Fetal landmarks, whose error is lower for better readings, use the same ratio, so values above 1 mean a lower error than the dense reading. Horus-1024/16 is measured at 16 budgets on every task, with q from 0.002 to 1; Horus-1024/8 and Horus-2048/8 at six, q ∈ { 0.02 , 0.05 , 0.1, 0.2, 0.4, 0.6}, so their curves are coarser. Budgets that cost more than the dense reading are not shown. The cost at 90% of the gain is interpolated linearly in log tokens between measured budgets. 
+
+Results. Circle of Willis, fetal landmarks and MS lesions reach 90% of the gain at 4 to 12% of the tokens for every size (Fig. 8 and Tab. 11). VS + cochlea and metastases recover 70 to 82% at a tenth of the tokens, prostate lesion 52 to 73%. Three cases do not follow the rest. On WMH, Horus-2048/8 reaches 91% of the gain at 8% of the tokens, then falls as the budget grows, to 84% at 67%. The decrease holds on all 220 test scans, and its cause is not known. On prostate lesion, Horus-1024/16 falls from 69% of the gain at 5% of the tokens to 34% at 14%, then reaches 90% at 53%: the first cells re-read add false positives inside the re-read region (16 test scans). Horus-2048/8 never reaches 90% ( never in Tab. 11). On metastases, Horus-1024/8 has no 2 mm map, so its dense reading is about 18 times cheaper and its 8 mm reading alone already costs 13% of it; the table has no entry at 10% (–). 23 Horus-1024/8, 4 and 2 mm only where needed 90% of the dense gain (tokens read) dense reading (score) 8 mm reading (score) 1 10 100 0.5 1dense gain ↑                              
+
+> Dice
+> 7%
+> 0.63 0.12 110 100
+> Error (mm)
+> 6%
+> 1.80 3.95 110 100
+> Dice
+> 9%
+> 0.63 0.31 110 100
+> Dice
+> 44%
+> 0.45 0.31 110 100
+> Dice
+> 29%
+> 0.67 0.05 110 100
+> Dice
+> 41%
+> 0.35 0.20 110 100
+> Dice
+> 75%
+> 0.57 0.28 Horus-2048/8, 4 and 2 mm only where needed 90% of the dense gain (tokens read) dense reading (score) 8 mm reading (score) 110 100 0.5 1dense gain ↑
+> Dice
+> 7%
+> 0.62 0.11 110 100
+> Error (mm)
+> 9%
+> 1.80 4.76 110 100
+> Dice
+> 12%
+> 0.64 0.30 110 100
+> Dice
+> 57%
+> 0.52 0.15 110 100
+> Dice
+> 35%
+> 0.67 0.07 110 100
+> Dice
+> 0.26 0.14 110 100
+> Dice
+> 8%
+> 0.51 0.32
+
+Circle of Willis Fetal landmarks MS lesions Metastases VS + cochlea Prostate lesion WMH 
+
+Figure 8 Selective fine reading for Horus-1024/8 (top) and Horus-2048/8 (bottom), the other two sizes of Fig. 5, each frozen, with its own head of Tab. 3. Horizontal: tokens read, in % of the dense reading (log scale), the tokens computed for the selection included. Vertical: share of the gain of the dense reading (whole scan read down to 2 mm) over the 8 mm one (whole scan read down to 8 mm). Dashed: the dense and 8 mm readings with their test scores (Dice; fetal landmarks: radial error in mm). Filled dot and percentage: tokens needed for 90% of the gain; Horus-2048/8 never reaches it on prostate lesion. Each size is measured at six budgets, against 16 for Horus-1024/16, so the curves are coarser. 
+
+Table 11 Selective fine reading, every size and task. Frozen encoder and head of Tab. 3; only the set of cells read at 4 and 2 mm changes. Scores on the n test scans: Dice, except fetal landmarks (radial error in mm, ↓). 8 mm, Dense: the whole scan read down to 8 mm and down to 2 mm. @10%, @30%: share of the gain from 8 mm to Dense recovered with 10% and 30% of the tokens of Dense, the tokens computed for the selection included; above 1: better than Dense. 90% at: tokens needed for 90% of that gain. –: Horus-1024/8 has no 2 mm map on metastases, so its 8 mm reading alone already costs 13% of its dense reading. never: 90% is not reached at any measured budget. CoW: Circle of Willis; Fetal: fetal landmarks; MS: MS lesions; Mets: metastases; VS: VS + cochlea; Lesion: prostate lesion. 
+
+Size Task n 8 mm Dense @10% @30% 90% at Horus-1024/8 CoW 25 0.118 0.627 0.98 0.99 7% Fetal ↓ 60 3.95 1.80 0.96 1.01 6% MS 22 0.312 0.635 0.91 0.96 9% Mets 86 0.314 0.451 – 0.86 44% VS 21 0.049 0.670 0.79 0.91 29% Lesion 16 0.204 0.350 0.73 0.85 41% WMH 220 0.275 0.567 0.81 0.87 75% Horus-1024/16 CoW 25 0.116 0.632 0.97 0.99 4% Fetal ↓ 60 4.97 1.80 0.99 1.02 5% MS 22 0.320 0.641 0.93 0.94 5% Mets 86 0.196 0.523 0.79 0.83 39% VS 21 0.060 0.782 0.70 0.82 47% Lesion 16 0.087 0.241 0.57 0.64 53% WMH 220 0.236 0.586 0.49 0.86 60% Horus-2048/8 CoW 25 0.108 0.617 0.93 0.96 7% Fetal ↓ 60 4.76 1.80 0.92 0.99 9% MS 22 0.295 0.638 0.88 0.94 12% Mets 86 0.145 0.517 0.73 0.83 57% VS 21 0.071 0.675 0.82 0.87 35% Lesion 16 0.143 0.255 0.52 0.52 never WMH 220 0.323 0.513 0.91 0.89 8% 
+
+24

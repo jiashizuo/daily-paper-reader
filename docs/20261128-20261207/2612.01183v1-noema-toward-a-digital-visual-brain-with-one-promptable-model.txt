@@ -1,0 +1,3062 @@
+Noema: Toward a Digital Visual Brain with One Promptable Model
+Yanchen Wang1, Yunlong Xu2, Josh Wilson1, Ruohan Zhang3, Joy Hsu1, Ehsan Adeli1
+1Stanford University
+2University of Chicago
+3Northwestern University
+(a)
+pattern r = 0.47
+measured vs. predicted
+z
+(b)
+Encode
+Decode
+Complete
+Encoding
+image→brain
+r = 0.47
+Image decoding
+brain→image
+retrieved image
+Caption decoding
+brain→caption
+“two zebras are
+standing in the grass
+near a fence.”
+generated caption
+Region completion
+V1→other voxels
+r = 0.60
+Completion + image
+V1+image→other voxels
++
+r = 0.62
+Human visual brain
+Digital visual brain
+Noema
+Noema
+Noema
+Noema
+Noema
+−2.5
+0
+2.5
+(c) Three scans of one image
+the measured response differs across scans
+Noema
+measured
+image only image + V1
+time
+scan 1
+session 31
+r = 0.15
+r = 0.44
+scan 2
+session 31
+r = 0.35
+r = 0.53
+scan 3
+session 32
+r = 0.39
+r = 0.58
+mean r over 1,000 test images (3 scans each)
+image only
+0.29
+image + V1 of the same scan
+0.56
+image + V1 of another scan
+0.20
+V1
+LOC
+V1
+LOC
+V1
+LOC
+V1
+LOC
+measured with 7T fMRI
+predicted by Noema
+Figure 1. Encoding, decoding, and completion via a single model. (a) Measured fMRI response to a test image and the response that
+Noema predicts from the image. (b) Queries as encoding, image retrieval and captioning from fMRI, and completion of unobserved voxels
+from measured V1, with or without the image. (c) Responses to one image differ across three viewings (scans). Adding V1 of the same
+scan to the image improves the prediction, but V1 of another scan does not. Maps are z-scored across voxels (NSD subj01), r is the
+voxel-pattern correlation with the measured map, and bars average r over 1,000 test images.
+Abstract
+Models of the human brain are typically built and eval-
+uated for individual goals: predicting measured responses
+to stimuli, decoding perceptual content, or completing a
+pattern of activity given partial input.
+However, a true
+model of the brain should possess all these capabilities,
+rather than requiring a specific system for each. Here, we
+introduce Noema, an architecture that unifies these tasks by
+treating them as different conditional predictions of a single
+model. Noema is a promptable model that uses one shared
+Transformer encoder and decoder. Trained separately on
+two 7T fMRI datasets, Noema achieves the highest encod-
+ing and image-conditioned completion scores among the
+evaluated models, while using fewer optimizer updates than
+training a separate specialist for each task. Once trained,
+Noema can serve as a digital visual brain for experiments
+that are costly or impractical to run in humans.
+For
+example, given any image, Noema simulates how the other
+regions respond when the activity it predicts for one region
+is perturbed, without recording new data. The responses
+generated this way reproduce the between-region corre-
+lations measured across repeated viewings of each image
+more closely than those of a ridge regression baseline per-
+turbed in the same way. These results suggest that Noema
+could be used to screen hypotheses about interactions
+between brain regions in silico. Our project page and code:
+https://ppwangyc.github.io/projects/noema.
+1. Introduction
+An image evokes activity across many brain regions through
+the brain’s own computation [2]. A digital visual brain ap-
+proximates this computation with a model accurate enough
+to be queried in place of the brain wherever its activity is
+unrecorded, costly to measure, or impossible to manipulate
+1
+arXiv:2612.01183v1  [q-bio.NC]  1 Dec 2026
+
+
+[12, 31, 59]. Such a model must answer several questions
+about the same stimulus–brain system: what neural activ-
+ity an image evokes (encoding), what image content the ac-
+tivity carries (decoding), and how unmeasured regions re-
+spond given measured ones (region completion). All three
+are predictions from the same joint distribution of images
+and brain activity, and differ only in which part is given.
+Just as one brain produces all of this activity, a single model
+of this distribution should answer all three prompts, rather
+than requiring a separate system for each.
+Existing models, however, treat these three questions
+as separate problems. Visual encoders predict responses
+from images [1, 22, 36], decoders recover image represen-
+tations or text from responses [40, 47, 64], and voxel-to-
+voxel models predict one region from another [34]. Recent
+systems combine encoding and decoding [28, 32, 63], but
+none are evaluated on completing unmeasured regions from
+measured ones. Measured regions are informative for this
+completion because the responses of different brain regions
+fluctuate together from trial to trial [43, 48]. These fluctua-
+tions cannot be predicted from the image, which is the same
+each time a participant sees it (Fig. 1c).
+We propose Noema1 as a step toward such a digital vi-
+sual brain. Following multimodal masked modeling [3, 35],
+we train a single shared Transformer encoder and decoder
+on images, fMRI responses, and captions, and each task
+specifies which of them are given and which are predicted
+(Fig. 1). Given an image, Noema predicts the evoked fMRI
+responses. Given fMRI responses, it identifies the seen im-
+age among candidates or describes it in a caption. Given
+activity in some brain regions, alone or together with the
+image, it predicts the remaining regions.
+We evaluate Noema on two 7T fMRI datasets, LAION-
+fMRI and NSD, training a separate model on each. We first
+show that Noema achieves the highest mean encoding and
+image-conditioned completion scores among the evaluated
+models on both datasets, and that it also leads in fMRI-to-
+image retrieval and fMRI-to-caption generation on LAION-
+fMRI (Tab. 1). Moreover, we show that Noema reaches
+these scores with fewer optimizer updates than training a
+separate specialist for each task.
+To test whether Noema generalizes beyond its training
+images, as it must due to the synthetic stimuli common
+in vision experiments, we apply it to out-of-distribution
+(OOD) images excluded from training. Combining an OOD
+image with measured activity in primary visual cortex (V1)
+predicts the remaining regions with a signed R2 of 0.422,
+compared with 0.235 from the image alone and 0.321 from
+V1 alone. Finally, because the trial-to-trial fluctuations that
+brain regions share are used to study how the regions in-
+teract, we use Noema to simulate these fluctuations for an
+1No¯ema (Greek, “that which is thought or perceived”) denotes the con-
+tent of a perceptual experience in phenomenology.
+image, without any fMRI recording of that image.
+Per-
+turbing the activity that Noema predicts for one region
+yields between-region correlations closer to those in re-
+peated fMRI than ridge regression does, with 8.6% lower
+error on LAION-fMRI and 25.6% on NSD. Taken together,
+these results suggest that Noema is a step toward a digital
+visual brain that can be queried with images, brain measure-
+ments, or both.
+In summary, the main contributions of this work include:
+• Noema: a unified model toward a digital visual brain
+that answers multiple tasks with one promptable model,
+and achieves the highest mean encoding and image-
+conditioned completion scores on two 7T fMRI datasets.
+• Generalization beyond the training images: on out-of-
+distribution stimuli, including the synthetic patterns com-
+mon in vision experiments, Noema combines measured
+V1 activity with the image to predict the remaining re-
+gions better than either input alone, without further train-
+ing.
+• In silico perturbation experiments that are largely im-
+possible in humans:
+for any image, Noema predicts
+how the other regions respond when one region’s activ-
+ity is perturbed; these predictions match the between-
+region co-variation in repeated fMRI more closely than
+the strongest available baseline and yield testable hy-
+potheses about how brain regions interact.
+2. Related work
+Visual encoding and decoding.
+Encoding models pre-
+dict voxel responses from visual features [11, 22, 36, 58],
+with nonlinear readouts [1] and large-scale training [12]
+extending accuracy and coverage. Encoding models have
+also been used to search for stimuli and to characterize
+regional selectivity [20, 29, 30]; and a foundation model
+of mouse visual cortex predicts responses to new stim-
+ulus types [59].
+Decoding reverses the direction, map-
+ping fMRI to image representations, reconstructed images,
+or language [40, 47, 60, 64]. Stimulus content can also
+be accessed through NEURONA’s compositional semantic
+queries, grounded in fMRI representations [61]. For image
+reconstruction, diffusion priors can produce results more
+realistic than the decoded information supports [33, 49].
+We therefore evaluate image decoding by retrieval, which
+scores decoded features directly.
+Shared models and conditional prediction.
+4M and
+MultiMAE learn multiple mappings within one network by
+specifying observed and target tokens [3, 35]. Task-specific
+masks similarly define prediction queries for spiking activ-
+ity [67, 68], while BrainLM pretrains on fMRI alone [37].
+NeuroFlow, BrainJanus, and Mind-Omni combine brain en-
+coding and decoding [28, 32, 63]. Noema additionally com-
+pletes unmeasured regions from measured ones, with or
+2
+
+
+without the image, in one shared encoder and decoder. Its
+region-preserving tokens let whole regions provide context
+or become prediction targets.
+In a shared network, gradients from different objectives
+can compete [9, 55]. Whereas 4M uses cross-entropy for ev-
+ery modality [35], Noema combines regression, contrastive,
+and language losses.
+To balance tasks, Uni-Perceiver
+v2 rescales task gradients within shared AdamW statis-
+tics [24]; AdaTask instead maintains task-specific statis-
+tics [65]. We follow AdaTask with one query per batch,
+so each task’s adaptive update uses its own gradient history
+while all tasks train the same weights.
+Relationships between brain regions.
+A fundamental
+question in systems neuroscience is how neural activity is
+coordinated across brain regions. [5, 17, 18].
+In fMRI,
+these relationships are quantified through beta-series cor-
+relations [43] and tested through voxel-to-voxel predic-
+tion [34], a form of the region completion that Noema per-
+forms. In neuronal populations, trial-to-trial covariation re-
+lates responses across cells [10], and communication sub-
+spaces distinguish local patterns from those predictive of
+activity elsewhere [48, 52]. Recordings paired with micros-
+timulation link such covariation to downstream responsive-
+ness [45], but stimulating one region while recording oth-
+ers is impossible in humans. Because Noema also com-
+pletes regions conditioned on the image, we can perturb one
+region’s input while holding the image fixed, an in silico
+counterpart of such experiments.
+3. Method
+Noema is a single promptable model that encodes the avail-
+able image and fMRI inputs and decodes the requested
+outputs with a shared Transformer encoder and decoder
+(Fig. 2).
+3.1. Tasks as conditional queries
+For participant s, each example pairs a single-trial response
+β ∈RVs with an image and human captions.
+The im-
+age is represented by the frozen final-layer patch features
+of DINOv3 ViT-Small, z ∈R196×384 [50]. A query spec-
+ifies which inputs are observed and which outputs to pre-
+dict. Then, an encoder predicts all modeled voxels from the
+image; brain-to-image retrieval predicts features for gallery
+search, and brain-to-caption generation produces text from
+brain responses. Cross-region completion (Compl) predicts
+all voxels outside the observed source regions, while image-
+conditioned completion (Compl+Img) also receives the im-
+age. Sources and targets are disjoint within a participant.
+Captions serve only as targets, matching both datasets’ ex-
+periments in which participants viewed images without ac-
+companying descriptions.
+3.2. Region-preserving fMRI tokenization
+To support regional queries, our tokenizer preserves region
+boundaries and voxel identity.
+Regional grouping.
+We assign each voxel to one region
+of interest (ROI) and divide each ROI into groups of at most
+80 voxels. Groups never cross ROI boundaries. For regional
+queries, we expose or withhold all groups belonging to an
+ROI together.
+Voxel-specific read and write maps.
+Each voxel v has
+learned read and write vectors rv, wv ∈Rd, with d = 384.
+For group Vk, the input token is
+xk = LN
+ P
+v∈Vk βvrv
+p
+|Vk|
++ ek
+!
+,
+(1)
+where LN is layer normalization and ek sums learned po-
+sition, ROI, subject, and modality embeddings. To predict
+a target group, Noema’s decoder receives a query that con-
+tains its identity but no measured response,
+qk = LN(emask + ek),
+ˆβv = w⊤
+v LN(hk),
+v ∈Vk,
+(2)
+where emask is a learned mask embedding and hk is the
+decoder state for qk. Each decoder state serves one group,
+but every voxel has its own read and write vectors. These
+vectors, fMRI position embeddings, and subject embed-
+dings are participant-specific; all remaining parameters are
+shared. Table 3 tests voxel mappings and identity embed-
+dings separately. Grouping therefore shortens the sequence
+without tying different voxels’ input or output mappings.
+3.3. Shared encoder and decoder
+Images and captions.
+Here, image patches receive a lin-
+ear projection and learned position and modality embed-
+dings, while caption tokens use learned word and position
+embeddings and are input to only the decoder. We sample
+one human caption per training example.
+Multimodal prediction.
+Following 4M [35], Noema’s
+encoder processes observed tokens, and the decoder cross-
+attends to their representations.
+For image-conditioned
+completion, Noema’s encoder receives image patches and
+observed ROI tokens, and the decoder queries identify the
+withheld voxel groups to predict.
+We let fMRI and im-
+age targets use self-attention among output queries, while
+captions use causal self-attention for autoregressive gener-
+ation. The output heads are voxel write vectors for fMRI,
+an MLP for image features, and a vocabulary projection for
+captions. Only these heads and token embeddings depend
+on the modality, so changing the query changes the context
+and targets while retaining the shared encoder and decoder.
+3
+
+
+(a) Architecture
+fMRI tokenizer
+xk =
+1
+√nk ∑
+v ∈k
+βv rv
+DINOv3
+position
+ROI
+subject
+modality
+Shared
+encoder
+Shared
+decoder
+cross-
+attn
+queries
+fMRI
+Image
+Caption
+(b) Tasks and per-task Adam states
+given
+shared model
+predicted
+θ
+Noema
+(m, v)1
+Enc
+p(fMRI | image)
+Noema
+(m, v)2
+Ret
+p(image | fMRI)
+Noema
+(m, v)3
+Cap
+p(caption | fMRI)
+Noema
+(m, v)4
+Compl
+p(fMRI¹R | fMRIR )
+Noema
+(m, v)5
+Compl+Img
+p(fMRI¹R | fMRIR, image)
+Figure 2. Architecture and training of Noema. (a) fMRI tokens combine voxels within each region using voxel-specific read vectors rv
+(Eq. (1)), and image tokens contain frozen DINOv3 patch features. Colored bars denote position, ROI, subject, and modality embeddings
+for fMRI, and position and modality embeddings for images. The encoder receives observed tokens only, and dashed tokens are withheld.
+The shared decoder cross-attends to the encoder output to predict queried voxels, image features, or captions. (b) Each batch trains one of
+five tasks; R denotes source regions and ¯R their complement. All tasks update shared weights θ, using separate AdamW moments (m, v)t
+for each task t.
+Table 1. Multi-task performance. Encoding (Enc) and region completion without or with the image (Compl, Compl+Img) report mean
+voxelwise signed R2, image retrieval reports 300-way top-1 accuracy (%), and captioning reports PTB-tokenized CIDEr (×100). Entries
+are means across participants with standard deviations as subscripts, bold marks the best mean in each column, and a dash marks a task
+that the method does not support. #models counts the separately trained models that a method uses on a dataset, and Noema (single-task)
+comprises five specialists, one per task. All scores use repeat-averaged test responses, and per-participant results are given in Sec. D.
+NSD (4 participants)
+LAION-fMRI (5 participants)
+Enc
+Decoding
+Compl
+Compl+Img
+Enc
+Decoding
+Compl
+Compl+Img
+Method
+#models
+R2 ↑
+Image
+ret.↑
+CIDEr↑
+R2 ↑
+R2 ↑
+#models
+R2 ↑
+Image
+ret.↑
+CIDEr↑
+R2 ↑
+R2 ↑
+Ridge (matched)
+224
+.159±.039
+55.0±9.1
+36.5±3.2
+.288±.014
+.258±.022
+357
+.292±.009
+28.3±6.3
+4.0±0.2
+.347±.005
+.374±.011
+GNet [54]
+36
+.130±.032
+–
+–
+–
+–
+45
+.200±.028
+–
+–
+–
+–
+NeuroFlow [32]
+4
+.108±.030
+83.6±8.1
+–
+–
+–
+5
+.111±.023
+62.8±8.7
+–
+–
+–
+MindEye2 [47]
+4
+–
+98.2±1.9
+–
+–
+–
+1
+–
+91.0±7.3
+–
+–
+–
+UMBRAE [64]
+1
+–
+–
+53.5±3.3
+–
+–
+1
+–
+–
+7.1±0.3
+–
+–
+MindLLM [40]
+1
+–
+–
+49.9±2.3
+–
+–
+1
+–
+–
+5.4±0.4
+–
+–
+Noema (single-task)
+5
+.167±.038
+98.6±1.6
+64.7±3.3
+.292±.015
+.362±.016
+5
+.298±.009
+95.8±5.1
+9.4±0.6
+.348±.006
+.487±.013
+Noema
+1
+.174±.041
+98.0±2.3
+58.9±2.6
+.298±.015
+.381±.016
+1
+.325±.025
+96.3±4.9
+10.6±0.2
+.342±.006
+.501±.014
+3.4. Multi-task training
+Each optimization step uses one task and a batch of single
+trials from one participant, and repeats are averaged only for
+evaluation. We use mean squared error for fMRI, bidirec-
+tional MixCo [46, 47] for image retrieval, and token cross-
+entropy for captions. Completion training samples sets of
+whole source ROIs, while evaluation exposes one ROI and
+predicts the rest. Sampling schedules, augmentation, opti-
+mizer settings, and other training details are given in Sec. A.
+Task-specific optimization.
+During multi-task training,
+the regression, contrastive, and language objectives produce
+gradients of different scales. If these gradients share one set
+of AdamW statistics, the gradients of one task change the
+adaptive steps of the other tasks. Following AdaTask [65],
+we give each task t its own AdamW moments (mt, vt) and
+bias-correction counts, while all tasks update one shared set
+of weights θ (Fig. 2b). At each step, only the active task’s
+moments and counts advance, so each task’s adaptive up-
+date reflects its own gradient history. Additionally, we clip
+gradients to a global norm of 0.1. The separate states add
+optimizer memory but no model parameters and no addi-
+tional gradient computations.
+4
+
+
+Table 2. Effect of joint training across tasks. Each row trains a subset of the five tasks, and the last row is the fully trained Noema.
+Retained tasks keep their update counts from joint training, and removed updates are not reassigned.
+NSD (4 participants)
+LAION-fMRI (5 participants)
+Enc
+Decoding
+Compl
+Compl+Img
+Enc
+Decoding
+Compl
+Compl+Img
+Variant
+R2 ↑
+Image
+ret.↑
+CIDEr↑
+R2 ↑
+R2 ↑
+R2 ↑
+Image
+ret.↑
+CIDEr↑
+R2 ↑
+R2 ↑
+Decoding only
+–
+97.8±2.4 61.1±5.4
+–
+–
+–
+93.9±7.6 10.7±0.4
+–
+–
+Brain prediction only .174±.041
+–
+–
+.299±.015
+.383±.016
+.315±.025
+–
+–
+.343±.007
+.498±.015
+w/o image decoding
+.176±.041
+–
+58.0±3.9 .298±.015
+.382±.017
+.319±.022
+–
+9.5±0.2
+.344±.007
+.500±.014
+w/o Compl
+.173±.042 98.5±1.7 54.3±6.6 .149±.009
+.375±.017
+.319±.025 94.8±6.2 10.5±0.1 .212±.003
+.493±.015
+w/o Compl+Img
+.163±.040 98.2±2.0 62.9±3.4 .289±.014
+.174±.039
+.300±.021 95.5±5.6
+9.7±0.6
+.338±.006
+.317±.020
+Noema
+.177±.041 98.3±1.9 58.9±4.5 .298±.015
+.382±.016
+.326±.026 96.0±5.0 11.2±0.7 .342±.006
+.502±.015
+Table 3. Ablations of optimization and model components. (a) compares a shared AdamW state with task-specific states, (b) removes
+one identity embedding at a time, and (c) shares the voxel read vectors, the write vectors, or both across tokens and participants, which also
+reduces capacity.
+NSD (4 participants)
+LAION-fMRI (5 participants)
+Enc
+Decoding
+Compl
+Compl+Img
+Enc
+Decoding
+Compl
+Compl+Img
+Variant
+R2 ↑
+Image
+ret.↑
+CIDEr↑
+R2 ↑
+R2 ↑
+R2 ↑
+Image
+ret.↑
+CIDEr↑
+R2 ↑
+R2 ↑
+(a) AdamW state
+Shared, clip 1.0
+.170±.038 98.6±1.6 38.8±6.3 .290±.014
+.370±.016
+.321±.019 94.9±6.4
+7.5±0.2
+.330±.007
+.486±.010
+Per-task, clip 1.0 .178±.040 98.1±2.1 58.8±3.6 .299±.015
+.383±.016
+.321±.024 95.9±5.3 10.2±0.5 .343±.007
+.499±.014
+(b) Identity embeddings
+w/o ROI
+.176±.041 98.2±2.1 58.3±4.6 .297±.015
+.381±.016
+.323±.025 95.1±6.3
+9.3±0.2
+.342±.006
+.499±.014
+w/o subject
+.178±.041 98.0±2.2 62.3±4.4 .298±.015
+.383±.016
+.321±.023 96.4±4.8 10.1±0.4 .342±.006
+.499±.014
+w/o modality
+.178±.039 98.2±2.0 59.0±4.0 .298±.014
+.382±.016
+.326±.025 96.7±4.3
+9.9±0.6
+.342±.006
+.502±.014
+(c) Voxel read and write vectors
+Shared read
+.170±.039 97.9±2.3 53.0±2.8 .249±.016
+.338±.019
+.292±.025 93.8±7.6
+8.3±0.3
+.301±.009
+.456±.015
+Shared write
+.166±.036 97.4±2.8 57.1±3.0 .238±.015
+.318±.017
+.309±.018 94.5±7.0
+8.9±0.3
+.312±.009
+.464±.010
+Both shared
+.155±.037 97.7±2.5 50.2±3.1 .202±.014
+.284±.017
+.278±.023 93.7±7.7
+7.4±0.3
+.268±.011
+.426±.013
+Noema
+.177±.041 98.3±1.9 58.9±4.5 .298±.015
+.382±.016
+.326±.026 96.0±5.0 11.2±0.7 .342±.006
+.502±.015
+4. Experiments
+4.1. Experimental setup
+Data and protocol.
+We train separate models on two
+7T datasets. LAION-fMRI [66] provides GLMsingle re-
+sponses [39] from five participants, each with 4,712 train-
+ing images and 1,121 shared test images. For NSD [2], we
+use four participants from the MindEye2 release [47], with
+9,000 training images per participant and 1,000 shared test
+images. Training uses individual trials, and evaluation aver-
+ages repeated responses before one forward pass.
+Metrics and baselines.
+We score brain predictions by
+voxelwise signed R2 = sign(r)r2, with r computed across
+images, retrieval by 300-way top-1 accuracy [47], and cap-
+tions by PTB-tokenized CIDEr scaled by 100 [57]. Comple-
+tion scores are averaged over single-source-region queries.
+For every task, we compare Noema with a matched single-
+trial ridge baseline and with a single-task specialist from
+the Noema model family, trained on that task alone with a
+task-specific recipe. Moreover, we compare against repre-
+sentative prior works including GNet [54], NeuroFlow [32],
+MindEye2 [47], UMBRAE [64], and MindLLM [40] on
+their supported tasks (Secs. B and C).
+4.2. Multi-task performance
+Noema achieves the highest mean encoding and image-
+conditioned completion scores on both datasets (Tab. 1). Its
+encoding gains over ridge are largest in V1 to V3 (Sec. E).
+On LAION-fMRI, Noema also has the highest mean re-
+5
+
+
+L
+R
+−2.5
+0
+2.5
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+−0.2
+0
+0.2
+V1
+V1
+−2.5
+0
+2.5
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+−0.15
+0
+0.15
+V1
+V1
+(a)  Encoding
+(b)  Region completion
+Measured
+Noema
+Ridge
+Noema − ridge
+LAION-fMRI
+r = 0.78
+r = 0.74
+z
+mean +0.040
+ΔR²
+V1, measured
++ image
+LOC, measured
+from V1
+r = 0.40
+V1 + image
+r = 0.73
+NSD
+r = 0.60
+r = 0.43
+mean +0.020
+r = 0.57
+r = 0.70
+(c)  Decoding
+Seen
+Top-1
+Top-2
+Top-3
+Noema retrieval
+Seen
+Top-1
+Top-2
+Top-3
+Noema retrieval
+LAION-fMRI
+Noema: a red car with a white stripe sits on a
+road.
+Ridge: a bright blue two door car parked on brick
+and concrete
+Human: A small red car in front of a green hedge.
+Noema: a large, old-fashioned house with a
+green lawn and a driveway in front of it.
+Ridge: a picture of a front of a light colored house
+with a tile roof.
+Human: A brick house has a small tree in its front
+yard.
+NSD
+Noema: a zebra standing next to a fence in a
+zoo.
+Ridge: one zebra standing on some dirt with
+trees in the background
+Human: A small zebra standing in the dirt by
+posts
+Noema: a pizza with cheese and tomatoes on
+a plate.
+Ridge: a pizza sitting on top of a pizza pan on top
+of a table.
+Human: a very large pizza that is in a box
+Figure 3. Qualitative predictions on test images. Rows show LAION-fMRI sub-01 and NSD subj01. (a) Response maps show activity for
+one test image. The adjacent ∆R2 map shows the Noema-minus-ridge difference in voxelwise signed R2 computed over all test images.
+(b) LOC is predicted from measured V1, without or with the image. (c) Retrieved images, from galleries without the seen images using
+fMRI, are shown with Noema, ridge, and human captions. Response maps are z-scored across voxels, and r is the voxel-pattern correlation
+with the measured map.
+trieval and caption scores, exceeding specialist means on
+four of five tasks. Its gains over ridge on these tasks hold in
+every participant.
+On LAION-fMRI brain-only completion, Noema trails
+ridge and the specialist by at most 0.006, although ridge
+fits a separate model for each participant and source region,
+which amounts to more than 300 models. Unlike ridge,
+with the image also given, Noema performs best on both
+datasets, rising from 0.342 to 0.501 on LAION-fMRI and
+from 0.298 to 0.381 on NSD, which indicates that it learns
+how the image and the measured responses jointly predict
+other regions. On NSD, Noema exceeds ridge on all five
+tasks, while the specialists lead retrieval, which is near ceil-
+ing, and captioning, where Noema still scores above the
+evaluated prior works on both datasets. Moreover, Noema
+reaches these scores with 3.1× fewer optimizer updates on
+LAION-fMRI and 1.6× fewer on NSD than training a sep-
+arate specialist for each task (Sec. D).
+4.3. Joint training and model design
+Transfer across tasks.
+To test whether training on some
+tasks helps the others, we remove tasks from joint training
+while preserving each retained task’s update count (Tab. 2).
+Joint training improves encoding relative to training on
+brain prediction alone, and retrieval relative to training on
+decoding alone, on both datasets. Image-conditioned com-
+pletion drives most of the encoding gain, removing it lowers
+encoding from 0.326 to 0.300 on LAION-fMRI and from
+0.177 to 0.163 on NSD, with a drop in every participant.
+Removing brain-only completion lowers encoding by only
+0.007 and 0.004.
+Separate optimizer statistics.
+At the same clipping
+threshold, task-specific AdamW states improve captioning
+and both completion tasks on both datasets (Tab. 3a). CIDEr
+rises from 7.5 to 10.2 on LAION-fMRI and from 38.8 to
+58.8 on NSD, while retrieval improves on LAION-fMRI
+and decreases slightly on NSD. The full approach also low-
+ers the clipping threshold, whose effect we test separately
+and can be seen in Secs. F.1 and F.2.
+Voxel mappings and embeddings.
+Sharing the voxel
+read or write vectors across tokens and participants low-
+ers all scores on both datasets (Tab. 3c), although sharing
+also reduces capacity. In contrast, removing ROI, subject,
+or modality embeddings has smaller, task-dependent effects
+(Tab. 3b). Because identity cues remain in the voxel map-
+pings, position embeddings, and ROI grouping, these dele-
+tions measure only each embedding’s added value.
+6
+
+
+0
+.1
+.2
+0
+.1
+.2
+0
+.1
+.2
+.20
+.25
+.30
+.35
+.40
+.45
+(a)  Visual context across OOD types
+V1 + image − V1 only
+Shape
+Relations
+Unusual
+Cropped
+Selfmade
+Gaudy
+Classic illusion
+Gabor
+Natural illusion
+Δ signed R²
+(b)  Overall OOD prediction
+Noema
+Specialists
+Matched ridge
+Signed R²
+Image only
+V1 only
+V1 + image
+Figure 4. Combining V1 and the image on OOD stimuli. (a)
+Points show gains in signed R2 from adding the image to mea-
+sured V1 for each stimulus type, with descriptive 95% bootstrap
+intervals. (b) Predictions from the image, V1, or both are scored
+on the same voxels outside V1 across all OOD images (Sec. H).
+4.4. Qualitative predictions
+Figure 3 shows how both Noema and standard ridge mod-
+els answer spatial queries (encoding and completion) and
+semantic queries (retrieval and captioning) for example test
+images. Noema’s encoding predictions reproduce the broad
+spatial response pattern. Given the same measured V1 re-
+sponse, adding the image improves the completion of the
+lateral occipital complex (LOC). In the displayed examples,
+retrieved neighbors from galleries excluding test images and
+generated captions recover the seen object (construction and
+further examples in Secs. I and K).
+5. Noema as a digital visual brain
+Once trained, Noema can serve as a digital visual brain
+for experiments that are costly or impractical in humans.
+We test this potential by predicting responses to unfamiliar
+stimuli and simulating regional perturbations.
+5.1. Conditional prediction on OOD stimuli
+Vision experiments in neuroscience often use synthetic
+stimuli unlike natural photographs [14, 21], so a digital
+brain must generalize beyond its training images [42]. The
+LAION-fMRI OOD set contains synthetic patterns, illu-
+sions, and unusual natural scenes excluded from fitting and
+checkpoint selection [66]. Noema exceeds ridge and spe-
+cialist means on four of the five OOD tasks, with brain-only
+completion still below both (Sec. H).
+A digital brain should also use measured activity when
+available: for participants seen in training, we predict re-
+sponses outside V1 from an OOD image and its measured
+V1 activity (Fig. 4). For the same checkpoint, pooled signed
+R2 is 0.235 from the image and 0.321 from V1; combin-
+ing them gives 0.422, above the matched ridge and special-
+ist models. Adding the image to V1 yields positive esti-
+mated gains in all nine stimulus types, though shapes and
+Gabor patterns gain little and the Gabor interval includes
+zero. Thus, even for unfamiliar stimuli and without further
+training, Noema predicts unmeasured regions better from a
+partial measurement plus the image than from either alone.
+5.2. Virtual perturbations and shared variability
+Neuroscientists study how brain regions interact by stimu-
+lating one region and recording how the others respond [16,
+56], but in humans such experiments are largely limited
+to noninvasive stimulation or to patients with implanted
+electrodes [23, 44]. Instead, neuroscientists often rely on
+trial-to-trial variability as a natural random perturbation: re-
+sponses to repeated presentations of the same stimulus fluc-
+tuate, and how these fluctuations co-vary across regions is
+used to study their interactions [10, 43, 48].
+Noema lets us perform virtual regional perturbations
+from a single image [31]. It first predicts source activity
+from the image. We add artificial noise to this prediction
+and query the same model for responses in other regions
+while keeping the image fixed (Fig. 5a). This requires no
+fMRI recording for the image. We study six regions: V1,
+V4, LOC, the fusiform face area (FFA), parahippocampal
+place area (PPA), and extrastriate body area (EBA).
+The experiment needs to predict one region’s fMRI ac-
+tivity (the source) from an image, and another region’s ac-
+tivity (the target) from the image and the perturbed source.
+Noema makes both predictions with a single model. Ridge
+regression is widely used for encoding and cross-region pre-
+diction [15, 34, 36].
+On encoding alone, it outperforms
+the prior encoders GNet and NeuroFlow on both datasets
+(Tab. 1), and it is the only external baseline evaluated on
+region completion. Our reference pipeline therefore chains
+two ridge models, one for each step. Both pipelines are
+frozen and receive identical noise samples around their own
+predicted source activity (Sec. G.1).
+Random source perturbations play the role of trial-to-
+trial variability, so we can compare them with the vari-
+ability recorded across repeated viewings of the same im-
+age. Shared fluctuations can reflect variable inputs and their
+transformation by neural circuits [13]. If Noema captures
+how regions interact, random source perturbations should
+produce target fluctuations with the same structure. Vary-
+ing source noise at a fixed image generates simulated trials,
+which we compare with fMRI at two scales: within-region
+7
+
+
+0
+10
+20
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+0
+10
+20
+0
+15
+30
+LAION
+NSD
+8.6%
+25.6%
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+0.0
+0.5
+1.0
+(a)
+Image
+Noema
+Image encoding
+Predicted source activity
+Add artificial noise
+Noema
+Predict other regions’ responses
+Predicted difference
+(opposite perturbations)
+fMRI difference
+(two viewings)
+−1.5
++1.5 SD
+Shared variability across trials (b, c)
+(b) Source
+LAION
+NSD
+Covariance error reduction vs. ridge (%)
+(c)
+Correlation MSE reduction vs. ridge (%)
+(d)
+Predicted noise correlations
+r
+Figure 5. Virtual regional perturbations from a single image. (a) Noema predicts source activity from an image. We add artificial noise
+and query Noema with the perturbed activity and the same image to predict other regions. Maps compare opposite model perturbations and
+two fMRI viewings. (b,c) Simulated variability is scored against repeated fMRI, pooling within-image estimates over test images. Points
+show the percent reduction in error relative to ridge: (b) target-voxel covariance for each source–target pair, and (c) the 15 between-region
+correlations for each participant. (d) Predicted noise correlations among six visual regions for one LAION-fMRI participant.
+covariance and between-region correlation. For both simu-
+lations and recordings, we estimate variability within each
+image, then pool across 1,121 test images in five LAION-
+fMRI participants (4-12 viewings each) or 1,000 shared im-
+ages in four NSD participants (three viewings each).
+Within-region coupling.
+Within a region, fluctuations
+shared across voxels matter: they affect fMRI decoding [6],
+and in neuronal recordings they help explain the behavioral
+effects of microstimulation [53]. We perturb one region and
+compare the target region’s covariance across independent
+simulated trials with its covariance across recorded trials.
+Diagonal entries measure voxel variance; off-diagonal en-
+tries measure how voxel pairs vary together. Across 30 di-
+rected pairs, Noema reduces normalized covariance error
+relative to ridge by an average of 6.0% on LAION-fMRI
+and 7.5% on NSD (Fig. 5b). Error falls for 27 of 30 pairs
+on LAION-fMRI and all 30 on NSD. The three exceptions
+start in V1 and target FFA, PPA or EBA.
+Between-region coupling.
+Between-region fluctuations
+are
+used
+to
+characterize
+functional
+connectivity
+in
+fMRI [43] and shared activity in neuronal recordings [48].
+The six-region noise-correlation map relates regional means
+across repeated viewings of each image. After perturbing
+each region in turn, we remove the trial mean within each
+image and source condition, pool covariances over images
+and conditions, and convert the pooled matrix to correla-
+tions (Fig. 5d). Across all 15 edges, Noema reduces cor-
+relation MSE relative to ridge by 8.6% on LAION-fMRI
+and 25.6% on NSD, averaged over participants (Fig. 5c).
+Four of five LAION-fMRI and all four NSD participants im-
+prove; the remaining participant’s error increases by 0.03%.
+Gains are less consistent for absolute covariance magnitude.
+Noema also enables us to ask what visual information
+is involved in a regional interaction. Keeping the image
+fixed, we can shift source activity toward patterns associated
+with people or animals and predict changes elsewhere. Sec-
+tion G.2 maps these content-dependent responses to gener-
+ate hypotheses about feature-specific interactions between
+regions.
+6. Conclusion
+We introduce Noema as an initial step toward a digital vi-
+sual brain with one promptable model. Noema combines
+encoding, image retrieval, captioning, and completion with
+or without image context in one encoder and decoder. Its
+fMRI tokens preserve voxel regional identity, and task-
+specific optimizer histories accommodate different losses.
+The same trained model also predicts responses to OOD
+images and simulates how perturbing one region at a fixed
+image affects the others. Such Noema simulations could be
+used as a testbed to screen hypotheses about interactions be-
+tween regions in silico before they are tested experimentally
+in humans.
+Limitations.
+We note that each dataset uses its own
+model for known participants, and we leave transfer to
+new datasets or participants as a future direction. We also
+highlight that shared fMRI variability can reflect response-
+estimation effects, and causal interpretations of model per-
+turbations require experimental validation.
+Acknowledgments
+This project was supported by the Stanford Institute for
+Human-Centered AI Hoffman-Yee Award and the Stanford
+Wu Tsai Neuroscience Institute Digital Brain Project.
+8
+
+
+LLM Usage Statement
+We used Claude Code and Codex in this work. For the re-
+search, these tools helped write, debug, and test the training,
+evaluation, and analysis code, and launch and monitor ex-
+periments. For the manuscript, they helped draft and revise
+the text, tables, and figures, and formatting. The authors di-
+rected the study, verified the code, results, and writing, and
+take full responsibility for the paper.
+References
+[1] Hossein Adeli, Sun Minni, and Nikolaus Kriegeskorte.
+Transformer brain encoders explain human high-level visual
+responses. In Advances in Neural Information Processing
+Systems (NeurIPS), 2025.
+[2] Emily J. Allen, Ghislain St-Yves, Yihan Wu, Jesse L.
+Breedlove, Jacob S. Prince, Logan T. Dowdle, Matthias
+Nau, Brad Caron, Franco Pestilli, Ian Charest, J. Benjamin
+Hutchinson, Thomas Naselaris, and Kendrick Kay. A mas-
+sive 7T fMRI dataset to bridge cognitive neuroscience and
+artificial intelligence.
+Nature Neuroscience, 25:116–126,
+2022.
+[3] Roman Bachmann, David Mizrahi, Andrei Atanov, and Amir
+Zamir.
+MultiMAE: Multi-modal multi-task masked au-
+toencoders.
+In European Conference on Computer Vision
+(ECCV), 2022.
+[4] Satanjeev Banerjee and Alon Lavie.
+METEOR: An au-
+tomatic metric for MT evaluation with improved correla-
+tion with human judgments. In ACL Workshop on Intrinsic
+and Extrinsic Evaluation Measures for Machine Translation
+and/or Summarization, pages 65–72, 2005.
+[5] Danielle S Bassett and Olaf Sporns. Network neuroscience.
+Nature Neuroscience, 20(3):353–364, 2017.
+[6] Vikranth R. Bejjanki, Rava Azeredo da Silveira, Jonathan D.
+Cohen, and Nicholas B. Turk-Browne. Noise correlations in
+the human brain and their impact on pattern classification.
+PLOS Computational Biology, 13(8):e1005674, 2017.
+[7] Marco Celotto, Jan Bím, Alejandro Tlaie, Vito De Feo,
+Alessandro Toso, Stefan Lemke, Daniel Chicharro, Hamed
+Nili, Malte Bieler, Ileana Hanganu-Opatz, Tobias Donner,
+Andrea Brovelli, and Stefano Panzeri.
+An information-
+theoretic quantification of the content of communication be-
+tween brain regions. In Advances in Neural Information Pro-
+cessing Systems, 2023.
+[8] Keqin Chen, Zhao Zhang, Weili Zeng, Richong Zhang,
+Feng Zhu, and Rui Zhao.
+Shikra:
+Unleashing multi-
+modal LLM’s referential dialogue magic.
+arXiv preprint
+arXiv:2306.15195, 2023.
+[9] Zhao Chen, Vijay Badrinarayanan, Chen-Yu Lee, and An-
+drew Rabinovich. GradNorm: Gradient normalization for
+adaptive loss balancing in deep multitask networks. In Inter-
+national Conference on Machine Learning (ICML), 2018.
+[10] Marlene R. Cohen and Adam Kohn. Measuring and inter-
+preting neuronal correlations. Nature Neuroscience, 14:811–
+819, 2011.
+[11] Colin Conwell, Jacob S. Prince, Kendrick N. Kay, George A.
+Alvarez, and Talia Konkle.
+A large-scale examination of
+inductive biases shaping high-level visual representation in
+brains and machines.
+Nature Communications, 15:9383,
+2024.
+[12] Stéphane d’Ascoli, Jérémy Rapin, Yohann Benchetrit, Teon
+Brooks, Katelyn Begany, Joséphine Raugel, Hubert Banville,
+and Jean-Rémi King. A foundation model of vision, audi-
+tion, and language for in-silico neuroscience. arXiv preprint
+arXiv:2605.04326, 2026.
+[13] Brent Doiron, Ashok Litwin-Kumar, Robert Rosenbaum,
+Gabriel K. Ocker, and Krešimir Josi´c.
+The mechanics of
+state-dependent neural correlations.
+Nature Neuroscience,
+19(3):383–393, 2016.
+[14] Serge O. Dumoulin and Brian A. Wandell. Population recep-
+tive field estimates in human visual cortex. NeuroImage, 39
+(2):647–660, 2008.
+[15] Tom Dupré la Tour, Michael Eickenberg, Anwar O. Nunez-
+Elizalde, and Jack L. Gallant. Feature-space selection with
+banded ridge regression. NeuroImage, 264:119728, 2022.
+[16] Leeland B. Ekstrom, Pieter R. Roelfsema, John T. Arsenault,
+Giorgio Bonmassar, and Wim Vanduffel. Bottom-up depen-
+dent gating of frontal signals in early visual cortex. Science,
+321(5887):414–417, 2008.
+[17] Michael D Fox and Marcus E Raichle. Spontaneous fluc-
+tuations in brain activity observed with functional magnetic
+resonance imaging. Nature Reviews Neuroscience, 8(9):700–
+711, 2007.
+[18] Karl J Friston. Functional and effective connectivity: a re-
+view. Brain Connectivity, 1(1):13–36, 2011.
+[19] Alessandro T. Gifford, Domenic Bersch, Daniel Janini,
+Gemma Roig, and Radoslaw M. Cichy.
+The Brain En-
+coding Response Generator.
+https://github.com/
+gifale95/BERG, 2025. Software and model release; cita-
+tion requested by the BERG developers.
+[20] Alessandro T. Gifford, Maya A. Jastrz˛ebowska, Johannes
+J. D. Singer, and Radoslaw M. Cichy. In silico discovery
+of representational relationships across visual cortex. Nature
+Human Behaviour, 9(10):2079–2098, 2025.
+[21] David H. Hubel and Torsten N. Wiesel.
+Receptive fields,
+binocular interaction and functional architecture in the cat’s
+visual cortex. The Journal of Physiology, 160(1):106–154,
+1962.
+[22] Kendrick N. Kay, Thomas Naselaris, Ryan J. Prenger, and
+Jack L. Gallant.
+Identifying natural images from human
+brain activity. Nature, 452:352–355, 2008.
+[23] Corey J. Keller, Christopher J. Honey, Pierre Mégevand, Las-
+zlo Entz, Istvan Ulbert, and Ashesh D. Mehta. Mapping hu-
+man brain networks with cortico-cortical evoked potentials.
+Philosophical Transactions of the Royal Society B: Biologi-
+cal Sciences, 369(1653):20130528, 2014.
+[24] Hao Li, Jinguo Zhu, Xiaohu Jiang, Xizhou Zhu, Hongsheng
+Li, Chun Yuan, Xiaohua Wang, Yu Qiao, Xiaogang Wang,
+Wenhai Wang, and Jifeng Dai. Uni-Perceiver v2: A gener-
+alist model for large-scale vision and vision-language tasks.
+In IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), 2023.
+[25] Chin-Yew Lin. ROUGE: A package for automatic evaluation
+of summaries. In Text Summarization Branches Out, pages
+74–81, 2004.
+9
+
+
+[26] Tsung-Yi Lin, Michael Maire, Serge Belongie, James Hays,
+Pietro Perona, Deva Ramanan, Piotr Dollár, and C. Lawrence
+Zitnick. Microsoft COCO: Common objects in context. In
+European Conference on Computer Vision (ECCV), pages
+740–755, 2014.
+[27] Ilya Loshchilov and Frank Hutter.
+Decoupled weight de-
+cay regularization. In International Conference on Learning
+Representations, 2019.
+[28] Yizhuo Lu, Changde Du, Qingyu Shi, Hang Chen, Jie Peng,
+Liuyun Jiang, Shuangchen Zhao, and Huiguang He. Mind-
+Omni:
+A unified multi-task framework for brain-vision-
+language modeling via discrete diffusion. In International
+Conference on Machine Learning (ICML), pages 80863–
+80892, 2026.
+[29] Andrew F. Luo, Margaret M. Henderson, Leila Wehbe, and
+Michael J. Tarr. Brain diffusion for visual exploration: Cor-
+tical discovery using large scale generative models. In Ad-
+vances in Neural Information Processing Systems (NeurIPS),
+2023.
+[30] Andrew F. Luo, Margaret M. Henderson, Michael J. Tarr,
+and Leila Wehbe. BrainSCUBA: Fine-grained natural lan-
+guage captions of visual cortex selectivity. In International
+Conference on Learning Representations (ICLR), 2024.
+[31] Zixiang Luo, Kaining Peng, Zhichao Liang, Shengyuan Cai,
+Chenyu Xu, Dan Li, Yu Hu, Changsong Zhou, and Quanying
+Liu. Mapping effective connectivity by virtually perturbing
+a surrogate brain. Nature Methods, 22:1376–1385, 2025.
+[32] Weijian Mai, Mu Nan, Yu Zhu, Jiahang Cao, Rui Zhang,
+Yuqin Dai, Chunfeng Song, Andrew F. Luo, and Jiamin Wu.
+NeuroFlow: Toward unified visual encoding and decoding
+from neural activity. In IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), 2026.
+[33] David Mayo, Christopher Wang, Asa Harbin, Abdulrahman
+Alabdulkareem, Albert Shaw, Boris Katz, and Andrei Barbu.
+BrainBits: How much of the brain are generative reconstruc-
+tion methods using?
+In Advances in Neural Information
+Processing Systems (NeurIPS), 2024.
+[34] Maggie Mae Mell, Ghislain St-Yves, and Thomas Nase-
+laris.
+Voxel-to-voxel predictive models reveal unexpected
+structure in unexplained variance. NeuroImage, 238:118266,
+2021.
+[35] David Mizrahi, Roman Bachmann, O˘guzhan Fatih Kar,
+Teresa Yeo, Mingfei Gao, Afshin Dehghan, and Amir Zamir.
+4M: Massively multimodal masked modeling. In Advances
+in Neural Information Processing Systems (NeurIPS), 2023.
+[36] Thomas Naselaris, Kendrick N. Kay, Shinji Nishimoto, and
+Jack L. Gallant. Encoding and decoding in fMRI. NeuroIm-
+age, 56(2):400–410, 2011.
+[37] Josue Ortega Caro, Antonio Henrique de Oliveira Fonseca,
+Syed A. Rizvi, Matteo Rosati, Christopher Averill, James L.
+Cross, Prateek Mittal, Emanuele Zappala, Rahul M. Dho-
+dapkar, Chadi G. Abdallah, and David van Dijk. BrainLM:
+A foundation model for brain activity recordings. In Inter-
+national Conference on Learning Representations (ICLR),
+2024.
+[38] Kishore Papineni, Salim Roukos, Todd Ward, and Wei-Jing
+Zhu. BLEU: a method for automatic evaluation of machine
+translation. In Annual Meeting of the Association for Com-
+putational Linguistics (ACL), pages 311–318, 2002.
+[39] Jacob S. Prince, Ian Charest, Jan W. Kurzawski, John A.
+Pyles, Michael J. Tarr, and Kendrick N. Kay.
+Improving
+the accuracy of single-trial fMRI response estimates using
+GLMsingle. eLife, 11:e77599, 2022.
+[40] Weikang Qiu, Zheng Huang, Haoyu Hu, Aosong Feng, Yu-
+jun Yan, and Rex Ying. MindLLM: A subject-agnostic and
+versatile model for fMRI-to-text decoding. In International
+Conference on Machine Learning (ICML), pages 50572–
+50593, 2025.
+[41] Alec Radford, Jong Wook Kim, Chris Hallacy, A. Ramesh,
+Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda
+Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, and
+Ilya Sutskever. Learning transferable visual models from nat-
+ural language supervision. In ICML, 2021.
+[42] N. Apurva Ratan Murty, Pouya Bashivan, Alex Abate,
+James J. DiCarlo, and Nancy Kanwisher.
+Computational
+models of category-selective brain regions enable high-
+throughput tests of selectivity. Nature Communications, 12
+(1):5540, 2021.
+[43] Jesse Rissman, Adam Gazzaley, and Mark D’Esposito. Mea-
+suring functional connectivity during distinct stages of a cog-
+nitive task. NeuroImage, 23(2):752–763, 2004.
+[44] Christian C. Ruff, Felix Blankenburg, Otto Bjoertomt, Sven
+Bestmann, Elliot Freeman, John-Dylan Haynes, Geraint
+Rees, Oliver Josephs, Ralf Deichmann, and Jon Driver. Con-
+current TMS-fMRI and psychophysics reveal frontal influ-
+ences on human retinotopic visual cortex. Current Biology,
+16:1479–1488, 2006.
+[45] Douglas A. Ruff and Marlene R. Cohen. Attention increases
+spike count correlations between visual cortical areas. Jour-
+nal of Neuroscience, 36(28):7523–7534, 2016.
+[46] Paul S. Scotti, Atmadeep Banerjee, Jimmie Goode, Stepan
+Shabalin, Alex Nguyen, Ethan Cohen, Aidan J. Demp-
+ster, Nathalie Verlinde, Elad Yundler, David Weisberg, Ken-
+neth A. Norman, and Tanishq Mathew Abraham.
+Recon-
+structing the mind’s eye: fMRI-to-image with contrastive
+learning and diffusion priors. In Advances in Neural Infor-
+mation Processing Systems (NeurIPS), 2023.
+[47] Paul S. Scotti, Mihir Tripathy, Cesar Kadir Torrico Vil-
+lanueva, Reese Kneeland, Tong Chen, Ashutosh Narang,
+Charan Santhirasegaran, Jonathan Xu, Thomas Naselaris,
+Kenneth A. Norman, and Tanishq Mathew Abraham. Mind-
+Eye2: Shared-subject models enable fMRI-to-image with 1
+hour of data. In International Conference on Machine Learn-
+ing (ICML), 2024.
+[48] João D. Semedo, Amin Zandvakili, Christian K. Machens,
+Byron M. Yu, and Adam Kohn.
+Cortical areas interact
+through a communication subspace. Neuron, 102(1):249–
+259.e4, 2019.
+[49] Ken
+Shirakawa,
+Yoshihiro
+Nagano,
+Misato
+Tanaka,
+Shuntaro C. Aoki, Yusuke Muraki, Kei Majima, and
+Yukiyasu Kamitani.
+Spurious reconstruction from brain
+activity. Neural Networks, 190:107515, 2025.
+[50] Oriane Siméoni, Huy V. Vo, Maximilian Seitzer, Federico
+Baldassarre, Maxime Oquab, Cijo Jose, Vasil Khalidov,
+10
+
+
+Marc Szafraniec, Seungeun Yi, Michaël Ramamonjisoa,
+et al. DINOv3. Transactions on Machine Learning Research,
+2026.
+[51] Kaitao Song, Xu Tan, Tao Qin, Jianfeng Lu, and Tie-Yan
+Liu. Mpnet: Masked and permuted pre-training for language
+understanding. Advances in Neural Information Processing
+Systems (NeurIPS), 33:16857–16867, 2020.
+[52] Ramanujan Srinath, Douglas A. Ruff, and Marlene R. Co-
+hen. Attention improves information flow between neuronal
+populations without changing the communication subspace.
+Current Biology, 31(23):5299–5313.e4, 2021.
+[53] Ramanujan Srinath, Yunlong Xu, Douglas A. Ruff, Amy M.
+Ni, Brent Doiron, and Marlene R. Cohen.
+The structure
+of correlated variability reflects task-relevant information in
+sensory neurons. Proceedings of the National Academy of
+Sciences, 123(28):e2523217123, 2026.
+[54] Ghislain St-Yves, Emily J. Allen, Yihan Wu, Kendrick Kay,
+and Thomas Naselaris. Brain-optimized deep neural network
+models of human visual areas learn non-hierarchical repre-
+sentations. Nature Communications, 14:3329, 2023.
+[55] Trevor Standley, Amir Zamir, Dawn Chen, Leonidas Guibas,
+Jitendra Malik, and Silvio Savarese. Which tasks should be
+learned together in multi-task learning?
+In International
+Conference on Machine Learning (ICML), 2020.
+[56] Andreas S. Tolias, Fahad Sultan, Mark Augath, Axel Oelter-
+mann, Edward J. Tehovnik, Peter H. Schiller, and Nikos K.
+Logothetis. Mapping cortical activity elicited with electrical
+microstimulation using fMRI in the macaque. Neuron, 48
+(6):901–911, 2005.
+[57] Ramakrishna Vedantam, C. Lawrence Zitnick, and Devi
+Parikh. CIDEr: Consensus-based image description evalu-
+ation. In IEEE Conference on Computer Vision and Pattern
+Recognition (CVPR), 2015.
+[58] Aria Y. Wang, Kendrick Kay, Thomas Naselaris, Michael J.
+Tarr, and Leila Wehbe. Better models of human high-level
+visual cortex emerge from natural language supervision with
+a large and diverse dataset. Nature Machine Intelligence, 5:
+1415–1426, 2023.
+[59] Eric Y. Wang, Paul G. Fahey, Zhuokun Ding, Stelios Pa-
+padopoulos, Kayla Ponder, Marissa A. Weis, Andersen
+Chang, Taliah Muhammad, Saumil Patel, Zhiwei Ding, et al.
+Foundation model of neural activity predicts response to new
+stimulus types. Nature, 640(8058):470–477, 2025.
+[60] Shizun Wang, Songhua Liu, Zhenxiong Tan, and Xinchao
+Wang. MindBridge: A cross-subject brain decoding frame-
+work. In IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), 2024.
+[61] Yanchen Wang, Joy Hsu, Ehsan Adeli, and Jiajun Wu.
+Neuro-symbolic decoding of neural activity. In International
+Conference on Learning Representations (ICLR), 2026.
+[62] Oliver Warrington, Nadine N. Graedel, Martina F. Callaghan,
+and Peter Kok.
+Communication of perceptual predictions
+from the hippocampus to the deep layers of the parahip-
+pocampal cortex. Science Advances, 11(21):eads4970, 2025.
+[63] Haitao Wu, Qirui Zhang, Zhouheng Yao, Shangquan Sun,
+Qihao Zheng, Mianxin Liu, Chi Zhang, Wanli Ouyang,
+Chunfeng Song, Changqing Zhang, and Jiamin Wu. Brain-
+Janus: A unified model for understanding and generation
+across brain, vision, and language. In International Confer-
+ence on Machine Learning (ICML), pages 137609–137630,
+2026.
+[64] Weihao Xia, Raoul de Charette, Cengiz Öztireli, and Jing-
+Hao Xue. UMBRAE: Unified multimodal brain decoding.
+In European Conference on Computer Vision (ECCV), 2024.
+[65] Enneng Yang, Junwei Pan, Ximei Wang, Haibin Yu, Li Shen,
+Xihua Chen, Lei Xiao, Jie Jiang, and Guibing Guo. AdaTask:
+A task-aware adaptive learning rate approach to multi-task
+learning.
+In AAAI Conference on Artificial Intelligence,
+2023.
+[66] Josefine Zerbe, Johannes Roth, Maggie Mae Mell, Peer Her-
+holz, Tomas Knapen, and Martin N. Hebart. LAION-fMRI:
+A densely sampled 7T-fMRI dataset providing broad cover-
+age of natural image diversity. Talk 25.11, Scene Perception
+Talk Session, Vision Sciences Society (VSS) Annual Meet-
+ing, May 16, 2026. Citation recommended by the dataset
+authors until the dataset paper is available.
+[67] Yizi Zhang, Yanchen Wang, Donato M. Jiménez-Benetó,
+Zixuan Wang, Mehdi Azabou, Blake Richards, Renee Tung,
+Olivier Winter, The International Brain Laboratory, Eva
+Dyer, Liam Paninski, and Cole Hurwitz. Towards a “uni-
+versal translator” for neural dynamics at single-cell, single-
+spike resolution. In Advances in Neural Information Pro-
+cessing Systems (NeurIPS), 2024.
+[68] Yizi Zhang, Yanchen Wang, Mehdi Azabou, Alexandre An-
+dre, Zixuan Wang, Hanrui Lyu, The International Brain Lab-
+oratory, Eva L. Dyer, Liam Paninski, and Cole Lincoln Hur-
+witz.
+Neural encoding and decoding at scale.
+In Inter-
+national Conference on Machine Learning (ICML), pages
+76175–76192, 2025.
+11
+
+
+Noema: Toward a Digital Visual Brain with One Promptable Model
+Supplementary Material
+Overview
+We describe the details of our model training results, abla-
+tions, and additional analyses, which are shown in the fol-
+lowing contents.
+Data, evaluation, and baselines.
+• A. Implementation and data
+• B. Evaluation protocol
+• C. Baseline protocols
+Quantitative results and analysis protocols.
+• D. Per-participant results and budgets
+• E. Encoding by region
+• F. Ablation protocols
+• G. Image-conditioned perturbation queries
+• H. Out-of-distribution evaluation
+Figure construction, sources, and additional examples.
+• I. Construction of the example figures
+• J. Code and data sources
+• K. Additional qualitative examples
+A. Implementation and data
+Trials and image splits.
+Each training example pairs an
+image with the fMRI response recorded on one viewing. We
+keep all viewings of an image in the same split and train a
+separate model on each dataset. Each LAION-fMRI partic-
+ipant has 4,712 training images and 1,121 test images [66].
+On NSD the corresponding counts are 9,000 and 1,000 [47].
+For the five benchmark tasks, we average a participant’s re-
+peated fMRI responses to each test image before making a
+prediction.
+Voxels and regions.
+On LAION-fMRI (sub-01, sub-03,
+sub-05, sub-06, and sub-07), we standardize each voxel’s
+single-trial GLMsingle responses within each scanning ses-
+sion.
+We retain voxels in the released brain mask with
+a noise ceiling of at least 0.2. On NSD (subj01, subj02,
+subj05, and subj07), we use the b3 single-trial responses
+from the MindEye2 release. We retain each participant’s
+full nsdgeneral mask and standardize each voxel across
+sessions using its training mean and standard deviation.
+For regional completion, each voxel must belong to a
+single region so that revealing one region leaves the target
+voxels hidden. Where masks overlap, we assign the voxel to
+the most specific region of interest (ROI). Modeled voxels
+outside all the ROI masks form an additional region. In-
+cluding this group gives 33–35 regions per participant on
+LAION-fMRI and 26–27 on NSD.
+Inputs and architecture.
+We group up to 80 voxels from
+the same region into an fMRI token. An image contributes
+196 patch vectors of dimension 384 from the frozen final
+layer of DINOv3 ViT-Small [50]. The shared encoder takes
+whichever of these tokens the task makes available. On a
+captioning trial, we sample one human description of the
+image as the target. We lowercase the caption, tokenize it
+with MPNet WordPiece, and keep up to 32 content tokens
+between the start and end tokens [51].
+The encoder and decoder each have two layers of width
+384, six attention heads per layer, a feed-forward expansion
+factor of four, and dropout of 0.1. For fMRI, the decoder
+returns one state per queried voxel group. Projecting that
+state onto each voxel’s learned write vector gives its pre-
+dicted response. A three-layer MLP predicts image features
+for retrieval, and a learned vocabulary projection predicts
+the next token of a caption.
+Sampling tasks and source regions.
+At each update we
+choose a task for a batch of 64 single trials from one par-
+ticipant. We sample tasks in proportion to their weights.
+Both datasets start with weights of 1 for encoding and cap-
+tioning, 2 for retrieval, and 3 for image-conditioned com-
+pletion. The initial weight for brain-only completion is 3 on
+LAION-fMRI and 6 on NSD. Training runs for 300 epochs
+on LAION-fMRI and 600 on NSD. The caption weight falls
+to 0.5 in the middle third of each run and to 0.25 in the final
+third. On NSD the brain-only completion weight also falls
+to 3 in the final third.
+For a completion batch, we next choose which regions
+the model can see. Given R regions for that participant, we
+draw u uniformly from [log 2, log R) and set k = ⌊exp u⌋.
+We reveal k whole regions sampled uniformly without re-
+placement and predict all remaining voxels. At evaluation,
+revealing one region at a time lets us score each source sep-
+arately.
+Augmentation and losses.
+For encoding and image-
+conditioned completion, the target is a pattern of voxel re-
+sponses. We pair trials by randomly permuting the batch
+and interpolate each pair’s image features and responses
+with the same coefficient drawn from Beta(0.4, 0.4). This
+keeps the two modalities paired after mixing. Brain-only
+12
+
+
+completion uses the original trials. All three tasks minimize
+mean squared error with unit weight.
+For retrieval, we keep the original images as candi-
+dates.
+We mix each brain response with its batch part-
+ner with probability 0.5, drawing the coefficient from
+Beta(0.15, 0.15). Each contributing image receives target
+probability in proportion to its mixture weight. If an im-
+age occurs more than once in the batch, its repeats share its
+probability. We use bidirectional MixCo [46] with temper-
+ature 0.006 and unit loss weight. Captioning uses unmixed
+trials and token cross-entropy with weight 0.1.
+Optimizer.
+Following AdaTask [65], we keep separate
+optimizer statistics for each task while sharing the network
+weights. For a batch from task t, AdamW [27] updates that
+task’s first and second moments, mt and vt, for each pa-
+rameter tensor with a gradient. Writing gt for the gradient
+after clipping its global norm to 0.1, the update is
+mt ←β1mt + (1 −β1)gt,
+vt ←β2vt + (1 −β2)g2
+t ,
+θ ←(1 −ηλ)θ −η
+ˆmt
+√ˆvt + ϵ.
+(3)
+Hats denote bias correction using the number of updates that
+task t has made to the tensor. We train in bfloat16 mixed
+precision with (β1, β2) = (0.9, 0.95).
+All tasks follow
+the same learning-rate schedule. After 220 steps of linear
+warmup, the base rate stays at 2 × 10−4 through the first
+third of training, then decays along a cosine curve to one
+tenth of its peak. The per-voxel read and write vectors use
+three times the base rate throughout. In the update above, η
+is the learning rate for the tensor and λ is its weight decay.
+We set λ = 0.05 for projection, attention, and MLP weight
+matrices and zero for biases, normalization parameters, em-
+beddings, and per-voxel vectors.
+B. Evaluation protocol
+Brain predictions.
+For encoding, we ask whether the
+model predicts which images elicit stronger or weaker re-
+sponses in a given voxel. We compute Pearson’s r between
+the predicted and measured responses to the test images and
+report signed R2 = sign(r)r2. An anticorrelated predic-
+tion gives a negative score. We report these scores without
+noise-ceiling normalization. We average the voxel scores
+over all modeled voxels for encoding. In regional comple-
+tion, one source ROI is visible, so we score only the voxels
+outside it. Keeping both masks fixed when we add the im-
+age lets us compare the two predictions for exactly the same
+targets. We take each ROI in turn as the source and average
+the resulting scores with equal weight.
+Table 4. Additional metrics on LAION-fMRI. Retrieval is top-
+1 accuracy (%) among all 1,121 test images. Caption scores are
+scaled by 100. We average over participants using the checkpoints
+from Tab. 1.
+Method
+Retrieval
+BLEU-4
+METEOR
+ROUGE-L
+Ridge (matched)
+16.3
+2.5
+8.8
+24.1
+NeuroFlow
+43.7
+–
+–
+–
+MindEye2
+82.6
+–
+–
+–
+UMBRAE
+–
+5.8
+9.1
+28.6
+MindLLM
+–
+5.6
+10.6
+29.6
+Noema (single-task)
+92.0
+6.7
+11.0
+30.9
+Noema
+92.7
+8.0
+11.9
+32.4
+Image retrieval.
+In the reverse direction, we ask whether
+the image features predicted from fMRI identify the im-
+age the participant saw. For each participant, we draw a
+gallery of 300 distinct test images.
+Each image in that
+gallery serves in turn as the target, and we rank all can-
+didates by their cosine similarity to the features predicted
+from its fMRI response. Top-1 accuracy is the fraction of
+targets ranked first, averaged over 30 gallery draws (chance
+1/300).
+The ranking rule is the same across methods.
+Noema, the retrieval specialist, and ridge predict DINOv3
+features, while NeuroFlow and MindEye2 use their native
+OpenCLIP ViT-bigG features [32, 41, 47].
+Captioning.
+We compare each predicted caption with hu-
+man descriptions of the viewed image. The generative mod-
+els decode greedily, while ridge selects a training-image
+caption (Sec. C.1).
+We score both kinds of output us-
+ing the COCO evaluator with PTB tokenization and report
+CIDEr [57] in its CIDEr-D form, scaled by 100. The ref-
+erences cover all 1,121 LAION-fMRI test images and the
+982-image BrainHub subset of NSD.
+On LAION-fMRI, we also evaluate the same retrieval
+predictions against the full gallery of 1,121 test images
+and score captions with BLEU-4 [38], METEOR [4], and
+ROUGE-L [25] (Tab. 4). Noema leads on all four measures.
+Comparisons across tasks and participants.
+All five
+Noema scores in Tab. 1 come from one checkpoint per
+dataset. We select a checkpoint for each specialist on its
+own task and a regularization penalty for each ridge map.
+We fit the matched models on training trials and use only
+training images to build the ridge caption bank. Because
+we used the natural-image test scores during development to
+select checkpoints and penalties, comparisons on those im-
+ages are exploratory. Each participant contributes equally
+to the reported mean, and the subscript gives the sample
+standard deviation across participants.
+13
+
+
+C. Baseline protocols
+C.1. Ridge regression
+Ridge regression gives a linear reference for each task. Fol-
+lowing standard voxelwise modeling [22, 36], we fit the
+regressions separately for each participant using the same
+single trials and voxel masks as Noema. For encoding, a re-
+gression maps the 75,264 flattened DINOv3 patch features
+to voxel responses [50]. Reversing the mapping gives the
+feature prediction used for retrieval. For captioning, we rep-
+resent each training image by the mean MPNet embedding
+of its human captions (all-mpnet-base-v2) and train
+ridge to predict that mean from fMRI [51]. Given a predic-
+tion, we retrieve the training image whose mean embedding
+is closest, then choose the caption of that image closest to
+the same prediction. Both searches use cosine similarity.
+For regional completion, changing the source ROI
+changes both the input voxels and the voxels to predict. We
+fit two maps for each source ROI, both predicting all vox-
+els outside it. The brain-only map (Compl) takes the source
+voxels as input. The image-conditioned map (Compl+Img)
+concatenates them with the image features. Across the five
+LAION-fMRI participants, this gives 171 maps for brain-
+only completion and another 171 for image-conditioned
+completion.
+The corresponding counts on NSD are 106
+each. Adding three more maps per participant for encod-
+ing, retrieval, and captioning gives the totals of 357 and
+224 in Tab. 1.
+For each map, we standardize the input
+features using training statistics, scale the resulting vector
+by 1/
+√
+d for input dimension d, and select its penalty from
+{10−6, 10−5, . . . , 103}.
+C.2. Task specialists
+The specialists let us compare joint training with fitting
+a separate network to each task.
+Each comes from the
+Noema family and uses the joint model’s participants, tri-
+als, and evaluation protocol, with training and architec-
+ture tailored to its task. For fMRI outputs, the encoding
+and image-conditioned completion specialists decode with
+cross-attention alone, and the encoding specialist adds an
+MLP output head.
+Both completion specialists observe
+multiple whole source ROIs in each training batch. The
+brain-only completion specialist uses a learning rate of
+10−4. For text outputs, the caption specialist has its own
+caption decoder. We compare the total training budgets of
+the five specialists and the joint model in Sec. D.
+C.3. External methods
+For the published models in Tab. 1, we evaluate the tasks
+each method supports using the scoring rules in Sec. B.
+On NSD, GNet, NeuroFlow, and MindEye2 provide trained
+checkpoints, and we train the UMBRAE and MindLLM
+brain encoders on our split. On LAION-fMRI, we train all
+five methods.
+Encoding and retrieval.
+GNet learns visual features
+from the encoding task itself [54]. This distinction matters
+for comparison with ridge, which has access to pretrained
+image features that can support accurate voxel predictions
+even with a linear readout [11]. We use the nine GNet net-
+works per participant provided by the BERG recipe [19].
+On NSD, they were trained on the same 9,000 images
+per participant and cover seven visual-stream ROIs, two of
+which are split in half. BERG selected epochs using 485 of
+the 1,000 NSD test images. We score the released networks
+on all 1,000 images over the voxels they cover (99.4–99.6%
+of the nsdgeneral mask). On LAION-fMRI, we train
+the networks from scratch on visual-stage voxel groups and
+select a checkpoint for each network separately.
+The NeuroFlow row in Tab. 1 uses NeuroFlow++ [32],
+which provides both encoding and retrieval predictions
+from one model per participant. We use the final weights on
+each dataset. For LAION-fMRI, we obtain those weights
+with the released two-stage schedule, training the Neu-
+roVAE for 30 epochs and the flow model for 50,000 up-
+dates.
+MindEye2 [47] provides a further retrieval comparison.
+The released 40-session NSD models were pretrained on
+seven other participants and fine-tuned on the target partic-
+ipant, with diffusion-prior and low-level objectives during
+training. We evaluate their retrieval pathway. For LAION-
+fMRI, we train a retrieval model from scratch across all five
+participants, reducing its width from 4,096 to 1,024 and
+omitting both auxiliary objectives and participant-specific
+fine-tuning. We select its checkpoint by retrieval accuracy.
+Caption generation.
+UMBRAE and MindLLM each
+train a brain encoder to condition a frozen language model.
+UMBRAE does so by predicting CLIP ViT-L patch features
+from fMRI and passing them to Shikra-7B [8, 64]. For each
+dataset, we train one brain encoder from random initializa-
+tion across participants, sampling one trial per image per
+epoch and omitting image augmentation. We evaluate the
+final checkpoint with the released caption prompt. Shikra’s
+instruction tuning included COCO-derived examples. Their
+overlap with the COCO images in our test sets (all NSD
+images and 240 LAION-fMRI images) is unknown.
+In our MindLLM reimplementation [40], we initialize
+the brain encoder with the released brain instruction tun-
+ing (BIT) weights. We fine-tune it across the participants
+in each dataset with Vicuna-7B v1.5 frozen and select the
+checkpoint by token cross-entropy. The initialization mat-
+ters when interpreting the NSD scores. BIT used record-
+ings from NSD participants 1–7 and captions for 998 of the
+1,000 test images as targets for predicting the previous im-
+age. BIT used no LAION-fMRI recordings, and its overlap
+14
+
+
+Table 5. Per-participant scores for the five tasks in Tab. 1. Each dataset uses its own models and test images. The summary columns
+give the mean and sample standard deviation across participants within each dataset.
+NSD
+LAION-fMRI
+Method
+subj01 subj02 subj05 subj07 Mean ± s.d.
+sub-01 sub-03 sub-05 sub-06 sub-07 Mean ± s.d.
+Enc, signed R2
+Ridge (matched)
+.163
+.170
+.198
+.106
+.159 ± .039
+.298
+.303
+.285
+.295
+.280
+.292 ± .009
+GNet
+.145
+.147
+.148
+.082
+.130 ± .032
+.220
+.215
+.225
+.166
+.172
+.200 ± .028
+NeuroFlow
+.108
+.115
+.140
+.068
+.108 ± .030
+.101
+.145
+.089
+.094
+.124
+.111 ± .023
+Noema (single-task)
+.171
+.177
+.205
+.115
+.167 ± .038
+.309
+.307
+.291
+.293
+.291
+.298 ± .009
+Noema
+.183
+.191
+.207
+.115
+.174 ± .041
+.337
+.355
+.335
+.306
+.293
+.325 ± .025
+Image ret. (%)
+Ridge (matched)
+60.9
+58.8
+58.7
+41.5
+55.0 ± 9.1
+32.7
+34.7
+31.0
+20.6
+22.5
+28.3 ± 6.3
+NeuroFlow
+91.2
+88.6
+81.3
+73.2
+83.6 ± 8.1
+69.8
+70.3
+67.1
+53.0
+53.6
+62.8 ± 8.7
+MindEye2
+99.9
+99.8
+96.8
+96.2
+98.2 ± 1.9
+95.9
+96.7
+96.3
+81.5
+84.7
+91.0 ± 7.3
+Noema (single-task)
+100.0
+99.9
+97.2
+97.1
+98.6 ± 1.6
+99.6
+99.6
+99.5
+89.0
+91.6
+95.8 ± 5.1
+Noema
+100.0
+100.0
+96.2
+95.9
+98.0 ± 2.3
+99.7
+99.8
+99.8
+89.4
+92.8
+96.3 ± 4.9
+CIDEr
+Ridge (matched)
+36.2
+35.7
+40.8
+33.1
+36.5 ± 3.2
+3.7
+3.9
+3.9
+4.2
+4.1
+4.0 ± 0.2
+UMBRAE
+53.3
+50.5
+58.2
+52.0
+53.5 ± 3.3
+6.7
+7.4
+7.4
+6.9
+7.1
+7.1 ± 0.3
+MindLLM
+52.5
+48.5
+51.0
+47.5
+49.9 ± 2.3
+5.5
+6.0
+5.0
+5.4
+5.3
+5.4 ± 0.4
+Noema (single-task)
+65.9
+63.0
+68.5
+61.1
+64.7 ± 3.3
+9.0
+9.1
+9.9
+8.7
+10.1
+9.4 ± 0.6
+Noema
+60.5
+56.3
+61.7
+57.0
+58.9 ± 2.6
+10.8
+10.7
+10.8
+10.2
+10.4
+10.6 ± 0.2
+Compl, signed R2
+Ridge (matched)
+.273
+.283
+.305
+.291
+.288 ± .014
+.345
+.343
+.342
+.353
+.352
+.347 ± .005
+Noema (single-task)
+.275
+.286
+.310
+.295
+.292 ± .015
+.349
+.341
+.343
+.354
+.353
+.348 ± .006
+Noema
+.281
+.292
+.316
+.301
+.298 ± .015
+.342
+.335
+.337
+.349
+.349
+.342 ± .006
+Compl+Img, signed R2
+Ridge (matched)
+.260
+.258
+.284
+.230
+.258 ± .022
+.383
+.380
+.366
+.383
+.359
+.374 ± .011
+Noema (single-task)
+.357
+.364
+.383
+.345
+.362 ± .016
+.502
+.495
+.487
+.484
+.468
+.487 ± .013
+Noema
+.377
+.383
+.401
+.363
+.381 ± .016
+.515
+.512
+.502
+.498
+.479
+.501 ± .014
+with the captions for the 240 COCO-derived LAION-fMRI
+test images is unknown.
+D. Per-participant results and budgets
+With both the image and one source region, Noema pre-
+dicted the remaining voxel responses more accurately than
+ridge for every participant in both datasets (Tab. 5). With
+the source region alone, ridge led in all five LAION-fMRI
+participants and Noema led in all four NSD participants. On
+LAION-fMRI, adding the image raised mean signed R2 by
+0.159 for Noema and 0.027 for ridge, more than offsetting
+ridge’s small lead with the source region alone (Tab. 1).
+Training
+budgets.
+On
+LAION-fMRI,
+Noema
+used
+441,000 updates and the five specialists together used
+1,383,270 (3.1× as many). On NSD the corresponding to-
+tals were 1,010,400 and 1,581,276 (1.6×). Each update pro-
+cessed 64 single trials. We count complete training runs,
+including updates after the checkpoint used for scoring. For
+Noema, we report epoch 300 of 300 on LAION-fMRI and
+epoch 590 of 600 on NSD.
+The joint model has a higher aggregate score than the
+specialist set on LAION-fMRI and a similar score on NSD
+(Fig. 6). The individual task scores appear in Tab. 1.
+0
+0.5
+1.0
+1.5
+Total optimizer updates (millions)
+1.0
+1.2
+1.4
+1.6
+1.8
+Five-task score (× own ridge)
+Matched ridge = 1
+LAION-fMRI
+3.1× fewer updates
+NSD
+1.6× fewer updates
+Noema (1 model)
+5 specialists
+Figure 6.
+Five-task performance versus optimizer updates.
+Each arrow compares one joint run with the five specialist runs.
+Within each dataset, the vertical axis shows the geometric mean of
+the five model-to-ridge score ratios from Tab. 1.
+E. Encoding by region
+An encoding score averaged over all modeled voxels leaves
+open where the joint model gains over ridge. To locate that
+difference, we take the predictions used in Tab. 1 and score
+them within the same regions used by the fMRI tokenizer.
+15
+
+
+Table 6. Encoding by region. For matched ridge, the encoding specialist, and Noema, we average voxelwise signed R2 within each region,
+then across participants. ∆gives the paired difference (Noema minus ridge) with a 95% image-bootstrap interval. Mid-ventral pools VO1,
+VO2, and LOC, and high ventral pools FFA, OFA, FBA, VWFA1, VWFA2, PPA, and, on LAION-fMRI, ventral object-selective voxels.
+NSD
+LAION-fMRI
+Region
+Ridge
+Specialist
+Noema
+∆
+Ridge
+Specialist
+Noema
+∆
+All voxels
+.159
+.167
+.174
++.015 [+.012, +.018]
+.292
+.298
+.325
++.033 [+.029, +.038]
+V1
+.205
+.219
+.256
++.051 [+.047, +.055]
+.360
+.349
+.440
++.081 [+.075, +.086]
+V2
+.171
+.189
+.216
++.044 [+.041, +.048]
+.324
+.327
+.410
++.087 [+.082, +.092]
+V3
+.163
+.176
+.198
++.035 [+.031, +.039]
+.306
+.318
+.386
++.080 [+.073, +.086]
+V4
+.164
+.178
+.191
++.027 [+.023, +.032]
+.325
+.327
+.380
++.055 [+.046, +.062]
+LOC
+.151
+.156
+.161
++.011 [+.005, +.016]
+.271
+.285
+.325
++.054 [+.044, +.064]
+Mid-ventral
+.161
+.165
+.170
++.009 [+.004, +.014]
+.304
+.304
+.346
++.042 [+.034, +.051]
+High ventral
+.165
+.173
+.171
++.006 [+.002, +.009]
+.358
+.373
+.378
++.020 [+.014, +.025]
+FFA
+.138
+.150
+.150
++.012 [+.008, +.016]
+.366
+.397
+.397
++.031 [+.024, +.039]
+PPA
+.213
+.211
+.212
+−.001 [−.006, +.004]
+.391
+.384
+.381
+−.010 [−.017, −.002]
+Ridge, the encoding specialist, and Noema all receive the
+same final-layer DINOv3 features.
+On both datasets the largest gains over ridge occur in
+early visual cortex, from V1 through V3 (Tab. 6). In V1
+alone the difference in signed R2 is 0.051 on NSD and
+0.081 on LAION-fMRI. The advantage does not extend to
+every region.
+In the parahippocampal place area (PPA),
+Noema and ridge have nearly identical scores on NSD, and
+ridge scores higher on LAION-fMRI.
+F. Ablation protocols
+F.1. Optimizer state and clipping on LAION-fMRI
+Our training recipe gives each task its own AdamW mo-
+ments and lowers the gradient clipping threshold. To distin-
+guish their effects, we first compare shared and task-specific
+moments at the same clipping threshold of 1.0 (Tab. 3a). We
+then keep the task-specific moments and lower the thresh-
+old to 0.1. All three runs follow the same training schedule,
+and we evaluate them after 441,000 updates on the same
+five participants.
+The run with the lower threshold supplies the LAION-
+fMRI checkpoint in Tab. 1. Lowering the threshold im-
+proves encoding and image-conditioned completion. Re-
+trieval rises from 95.9% to 96.3% and CIDEr from 10.2
+to 10.6. Brain-only completion shows a small decrease in
+signed R2, from 0.343 to 0.342.
+F.2. Optimizer state and clipping on NSD
+We repeat the two comparisons on the four NSD partic-
+ipants after 1,010,400 updates.
+Here the run with task-
+specific moments and a clipping threshold of 0.1 is the sep-
+arately trained joint control in the last row of Tab. 3. As
+on LAION-fMRI, lowering the threshold improves retrieval
+(98.1% to 98.3%) and captioning (CIDEr 58.8 to 58.9). Its
+effect on brain prediction differs across datasets. On NSD,
+signed R2 decreases by less than 0.002 on each of the three
+brain prediction tasks.
+F.3. Task removal, embeddings, and voxel mappings
+For the task and architecture ablations, we train a sepa-
+rate joint control on each dataset, shown in the last row of
+Tabs. 2 and 3. We use the same image split and repeat aver-
+aging as in Tab. 1, and score every run at its final checkpoint.
+Removing a task could benefit the others simply by free-
+ing up training steps. To keep their exposure fixed, each run
+follows the control’s sequence of tasks, trials, ROI masks,
+and mixing coefficients. When a removed task comes up,
+we skip its weight update and advance the learning-rate
+schedule. The retained tasks therefore see the same batches
+at the same points in training. Because the fMRI readout is
+shared, we can still score a completion task after removing
+its direct supervision (Tab. 2).
+The architecture ablations keep all tasks and change how
+the model represents voxel identity. In Tab. 3b, we set one
+embedding (region, participant, or modality) to zero on both
+the input and target-query paths. Panel (c) tests how much
+the model gains from assigning each voxel its own read and
+write vectors. We share the read vectors, the write vectors,
+or both across tokens and participants. With a shared map-
+ping, voxels in the same position within different tokens use
+the same vector, leaving one vector for each of the 80 posi-
+tions.
+G. Image-conditioned perturbation queries
+G.1. Frozen virtual regional perturbations
+Data and models.
+We use all 1,121 main test images in
+five LAION-fMRI participants (sub-01, 03, 05, 06 and 07)
+and all 1,000 shared test images in four NSD participants
+(subj01, 02, 05 and 07), with no exclusions. Each LAION-
+fMRI participant has 240 images with four repetitions and
+881 with eleven or twelve. Each NSD test image has three
+repetitions. The six regions are V1, V4, LOC, FFA, PPA
+16
+
+
+and EBA. Panel (b) of Fig. 5 evaluates all 30 directed pairs,
+and panels (c,d) give the six source conditions equal weight.
+Each model predicts its own starting source activity S0(x)
+from image x. Noema uses its image encoder and ridge
+uses an image-only ridge fit. Both ridge stages use 512
+training-set image principal components, in place of the full
+patch features used for the main tasks (Sec. C.1). The re-
+gion predictor also takes all source voxels as input. We se-
+lect ridge penalties by minimizing voxelwise response MSE
+on held-out training images, then refit on all training tri-
+als. Responses use training-set voxel standardization. Both
+pipelines remain frozen and receive identical noise draws.
+Neither pipeline fits a target covariance or adds target resid-
+ual noise.
+Within-region coupling (b).
+For each image and seed,
+we draw 12 independent Gaussian source deviations ϵk
+and predict ˆTk = FT (x, S0(x) + ϵk). Noise is isotropic,
+with variance equal to the mean diagonal of the training
+source covariance ΣS, estimated by averaging unbiased
+within-image covariances across training images with re-
+peats, giving each image equal weight.
+For both simu-
+lated and recorded trials, we subtract each image’s trial
+mean, estimate covariance with denominator n −1 for n
+trials, and average these matrices equally across images
+to obtain Cpred and Cobs. The error is E = ∥Cpred −
+Cobs∥F /∥Cobs∥F . For each directed pair, we average er-
+rors over three seeds and then participants before com-
+puting 100(1 −ENoema/Eridge). The main text averages
+these percentages over the 30 pairs. For a linear predic-
+tor, image and starting-activity terms vanish upon within-
+image centering. In (a), the source highlight marks FFA in
+LAION-fMRI S01. The predicted map contrasts two op-
+posite displacements about the image-predicted source re-
+sponse, FT (x, S0 +δ/2)−FT (x, S0 −δ/2), for one source
+noise vector drawn using training covariance. The recorded
+map contrasts the first two viewings of the same flamingo
+image (first minus second). Both show the five other re-
+gions in training-set voxel SD units on the same ±1.5 scale.
+These illustrative contrasts are unpaired. The covariance
+in (b) uses the independent draws defined above. Restrict-
+ing LAION-fMRI to its 881 high-repeat images or to three
+recorded trials per image in three fixed subsamples leaves
+the mean improvement near 6.0%.
+Between-region coupling (c,d).
+For each image and
+source region, we generate 256 independent trials at
+S0(x) + ϵk, with ϵk ∼N(0, ΣS). We reuse the same two
+banks of 128 draws across images and pair the draws across
+models.
+In an eight-image pilot for one participant per
+dataset, the relative ℓ2 difference between the 256- and 512-
+draw vectors of 15 correlations was below 2% for both mod-
+els (relative to 512 draws). Each trial combines the actual
+perturbed source with five predicted targets, using the mean
+of training-standardized voxels in each region. We center
+trials separately within each image and source condition,
+compute unbiased covariances, average first over the six
+source conditions and then over images with equal weights,
+and normalize the pooled matrix to obtain noise correla-
+tions R. The recorded reference similarly averages unbi-
+ased within-image covariances before normalization. For
+each participant, Enet =
+1
+15
+P
+r<s(Rpred
+rs
+−Robs
+rs )2. Panel
+(c) shows 100(1−Enet,Noema/Enet,ridge) and its participant
+mean. A paired bootstrap over images (500 draws, synchro-
+nized across models and participants) gives 95% intervals
+of [7.75,9.43]% on LAION-fMRI and [23.80,27.53]% on
+NSD, conditional on these participants, models and noise
+banks. Using only three recorded LAION-fMRI trials per
+image gives 8.45–9.00% improvement across the three sub-
+samples. Panel (d) illustrates LAION-fMRI participant S07
+using all images and six source conditions.
+G.2. Content-directed regional queries
+Regional interactions can carry information about particular
+visual features [7, 62]. To ask how changes in represented
+content affect other regions, we shift the source response
+along a content axis learned from training data and measure
+the target’s score along its corresponding axis. The same
+frozen Noema supplies both the starting source response
+from the image and the target predictions after perturbation.
+Regional sensitivity to content.
+Figure 7 shows two con-
+trasts across all 30 directed pairs. For PPA as source and
+EBA as target, the predicted gain is 0.74 for people/animals
+versus objects and 0.16 for indoor versus outdoor, averaged
+over 1,121 images and five LAION-fMRI participants. The
+different gains describe how the model’s regional sensitivity
+depends on which content feature we perturb.
+Content axes.
+For each region and content contrast, we
+define a unit-length axis wr,k from the difference between
+mean responses to two groups of training images defined by
+their captions. Responses use training-set voxel standard-
+ization, followed by removal of each response’s regional
+spatial mean. Trials are weighted inversely by their image’s
+repeat count, giving each training image equal weight. The
+displayed contrasts compare captions mentioning people or
+animals with those mentioning objects but neither people
+nor animals, and indoor-only with outdoor-only captions.
+Both axes point toward the first group.
+Regional queries.
+Let S0(x) be Noema’s image-only pre-
+diction for source region s, and let Ft denote its frozen
+image-and-source predictor for target region t. For each
+axis, σr,k =
+q
+w⊤
+r,kΣrwr,k is the content-score SD un-
+17
+
+
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+V1
+V4
+LOC
+FFA
+PPA
+EBA
+−0.75
+0
++0.75
+(a)
+(b)
+Objects
+People/animals
+Source response
+Shift along axis
+Outdoor
+Indoor
+Target
+Source
+Gain
+Figure 7. Content-directed regional queries. The diagrams illustrate how a projection onto a training-defined content axis gives a content
+score. Keeping each image fixed, we shift the source score in opposite directions and measure the change in the target’s score along its
+corresponding axis. Matrices show the predicted gain in target SDs per source SD for (a) people/animals versus objects and (b) indoor
+versus outdoor. Rows are sources and columns are targets, covering all 30 directed pairs. Gains are averaged over 1,121 test images and
+five LAION-fMRI participants. Gray diagonal cells are not queried.
+der the training within-image covariance Σr defined in
+Sec. G.1. Holding the image fixed, we query the model at
+two source states to obtain the target predictions
+bT ± = Ft(x, S0(x) ± σs,kws,k) .
+(4)
+The displayed gain is
+G(k)
+s→t(x) =
+w⊤
+t,k( bT + −bT −)
+2σt,k
+.
+(5)
+It measures change in the target content score, in target SDs,
+per source content-score SD. Positive and negative gains in-
+dicate aligned and opposing score changes, respectively.
+Image and participant averages.
+Figure 7 averages
+G(k)
+s→t(x) over all 1,121 test images within each of the
+five LAION-fMRI participants, then gives each participant
+equal weight. Each query retains its own image context and
+image-predicted starting activity. We average the resulting
+gains. The figure includes all 30 directed pairs and both
+previously selected contrasts, without selecting images or
+edges. The contrasts were originally chosen after viewing
+six candidate maps to illustrate different response profiles.
+The full-image analysis uses the same frozen, participant-
+specific training axes and model weights. The projection di-
+agrams are schematic. The matrices summarize the model’s
+response gains. The noise correlations in Fig. 5d quantify
+shared trial-to-trial variability.
+H. Out-of-distribution evaluation
+Images and protocol.
+The official LAION-fMRI out-
+of-distribution (OOD) set [66] contains 371 images, dis-
+joint from every participant’s training images and the stan-
+dard test set. It comprises 113 synthetic stimuli, includ-
+ing shapes, silhouettes, Gabor patches, and illusions, and
+258 photographs with unusual scenes, object relations, and
+other visual variations. Each participant saw each image
+four times, except for one image with three available trials
+in sub-03. We average the available responses before infer-
+ence. The repeat-matched reference uses the 240 standard
+test images with four repeats.
+Frozen models.
+We evaluate the main LAION-fMRI
+model, specialists, and ridge baselines using checkpoints
+and penalties fixed before OOD scoring, without fitting or
+selection on these images. The OOD recordings contributed
+to label-free preprocessing, including session normalization
+and voxel selection. Table 7 reports all five tasks using the
+same scoring procedures as Tab. 1.
+Conditional queries by stimulus type.
+In the post hoc
+analysis in Fig. 4, we use measured V1 as the source and all
+remaining modeled visual voxels as targets, with identical
+source and target masks for V1-only and V1+image queries.
+With both inputs, Noema scores 0.422 across all 371 images
+in panel (b). Averaging the same task over all source ROIs
+gives 0.432 in Tab. 7. Each model’s image-only encoding
+query predicts all voxels. Scoring those predictions on the
+same non-V1 target voxels gives slightly lower values than
+the all-voxel encoding scores in Tab. 7. All Noema scores
+use the main checkpoint, whereas the controls use the cor-
+responding task-specific specialists or fitted ridge maps.
+For each official stimulus type, named as in the dataset
+release, we compute signed R2 across its images for each
+target voxel, average over target voxels, and then weight
+participants equally.
+The plotted gain is V1+image mi-
+nus V1-only, with descriptive 95% percentile intervals from
+2,000 paired image-bootstrap draws that resample the same
+image IDs across both conditions and all participants. The
+intervals are unadjusted and conditional on the fitted models
+and observed participants. Each thumbnail is the first image
+of its category by official ID.
+We compute the pooled scores from correlations across
+all OOD images, so averaging the category scores need not
+recover the pooled values. Panel (a) shows Noema, and
+18
+
+
+Table 7. Novel stimulus types on LAION-fMRI. We evaluate Noema, the specialists, and ridge with the checkpoints and penalties of
+Tab. 1 on 371 out-of-distribution (OOD) images (top) and, for reference, on the 240 standard test images with four repeats (bottom). We
+fixed all models before scoring the OOD images (Sec. H). In both blocks, we average repeated responses to each image before inference.
+Metrics follow Tab. 1, with retrieval candidates and CIDEr document frequencies determined separately for each block. Retrieval uses 300
+candidates in the top block and all 240 images in the bottom block (†). Subscripts give the standard deviation across the five participants.
+Bold marks the best mean in each column within a block.
+Enc
+Decoding
+Compl
+Compl+Img
+Method
+R2 ↑
+Image
+ret.↑
+CIDEr↑
+R2 ↑
+R2 ↑
+Out-of-distribution images (371)
+Ridge (matched)
+.222±.028
+16.8±3.1
+3.46±0.49
+.332±.011
+.325±.031
+Noema (single-task)
+.231±.025
+83.2±11.9
+6.65±1.17
+.326±.012
+.420±.028
+Noema
+.240±.041
+85.2±9.9
+9.15±0.83
+.321±.012
+.432±.032
+Test images with four repeats (240; reference)
+Ridge (matched)
+.203±.018
+21.8†
+±4.5
+3.79±0.49
+.315±.006
+.306±.018
+Noema (single-task)
+.206±.022
+90.5†
+±12.5
+8.53±0.95
+.309±.006
+.407±.015
+Noema
+.222±.037
+91.3†
+±11.4
+10.17±0.70
+.304±.007
+.418±.017
+panel (b) compares it with both controls. The Gabor and
+natural-illusion categories contain ten and eight images.
+I. Construction of the example figures
+Response maps in Fig. 3(a,b).
+Panel (a) compares en-
+coding at two scales. The ∆R2 map shows where Noema
+scores above or below ridge in signed R2 across test im-
+ages. The neighboring maps show responses to a single im-
+age. Here Pearson’s r measures how closely the predicted
+pattern matches the recording across voxels.
+For encoding, we rank test images by the pattern corre-
+lation of Noema across all modeled voxels. For completion,
+we predict activity outside V1 from measured V1 alone and
+from V1 with the image. Panel (b) shows the lateral occip-
+ital complex (LOC), so we rank images by the increase in
+signed pattern r2 within LOC when we add the image. For
+each task and dataset, we choose the eligible image near-
+est the 90th percentile over all test images. Eligible images
+depict no people and come from THINGSplus on LAION-
+fMRI and COCO on NSD.
+Decoding examples in Fig. 3(c).
+The 300-way retrieval
+benchmark includes the image the participant saw (Sec. B).
+In panel (c), we leave that image out to see which other
+images the model retrieves from the participant’s response.
+For LAION-fMRI we search 12,904 training images pooled
+across participants. For NSD we use 4,863 photographs out-
+side the four participants’ training and test sets. We screen
+both galleries for people and near-duplicates of test images,
+then rank candidates by cosine similarity to the predicted
+DINOv3 features.
+To find examples where the two decoding tasks agreed,
+we looked for cases where the caption named the main ob-
+ject and all three nearest neighbors depicted it. Six of 364
+eligible LAION-fMRI images and four of 80 eligible NSD
+images met this criterion. We chose two cases per dataset.
+Each appears with the caption generated by Noema, the cap-
+tion retrieved by ridge, and the shortest human reference.
+Image choice and repeat comparisons in Fig. 1.
+The
+teaser follows one of the four qualifying NSD images
+through both decoding and brain prediction.
+To choose
+among them, we ranked each image against the test set on
+whole-mask encoding, LOC completion from V1, and LOC
+completion from V1 and the image. We chose the image
+with the highest minimum percentile. It ranked at the 51st,
+76th, and 59th percentiles, respectively.
+Panel (c) asks how much the V1 measurement tells us
+about a particular viewing. For each of the 1,000 test images
+in NSD subj01, we use all three recordings. The image-only
+prediction stays fixed. To predict activity outside V1, we
+pair the image with V1 from either the same viewing as the
+target or a different viewing. Each bar averages pattern cor-
+relations first within images and then across images. With
+V1 alone from the same viewing, mean r is 0.49 for ridge
+and 0.51 for Noema.
+19
+
+
+J. Code and data sources
+We use the released fMRI derivatives under each dataset’s terms of use. Table 8 lists the releases used for the voxel responses
+and stimulus images, along with the pretrained feature models, baseline implementations, and caption scorers used in the
+comparisons above.
+Table 8. Public datasets, pretrained models, and software used in the experiments.
+Resource
+Source
+Datasets
+LAION-fMRI [66]
+https://laion-fmri.hebartlab.com/
+Natural Scenes Dataset [2]
+https://naturalscenesdataset.org/
+MindEye2 release of NSD, with checkpoints [47]
+https://huggingface.co/datasets/pscotti/mindeyev2
+COCO images and captions [26]
+https://cocodataset.org/
+Frozen feature and text models
+DINOv3 ViT-Small, LVD-1689M weights [50]
+https://huggingface.co/facebook/dinov3-vits16-pretrain-lvd1689m
+all-mpnet-base-v2 sentence encoder and tokenizer
+https://huggingface.co/sentence-transformers/all-mpnet-base-v2
+External methods
+BERG, with GNet weights and training code [19, 54]
+https://github.com/gifale95/BERG
+NeuroFlow code and weights [32]
+https://github.com/MichaelMaiii/NeuroFlow
+MindEye2 code [47]
+https://github.com/MedARC-AI/MindEyeV2
+UMBRAE code and its Shikra-7B weights [8, 64]
+https://github.com/weihaox/UMBRAE
+MindLLM code and brain-instruction-tuned weights [40]
+https://github.com/Graph-and-Geometric-Learning/MindLLM
+Evaluation
+COCO caption evaluation, pycocoevalcap 1.2 [57]
+https://github.com/salaniz/pycocoevalcap
+BrainHub, 982-image NSD caption subset [64]
+https://github.com/weihaox/BrainHub
+20
+
+
+K. Additional qualitative examples
+For individual test images, we show where Noema predicts activity and what it retrieves or describes from the measured
+response. We average each image’s repeated fMRI measurements before inference.
+L
+R
+L
+R
+−2.5
+0.0
+2.5
+a  LAION-fMRI · Participant sub-01
+Image → brain
+Region completion · LOC shown
+Seen image
+Measured
+Predicted
+Measured
+V1 only
+V1 + image
+Granola
+r = 0.84
+r = 0.75
+r = 0.88
+Motherboard
+r = 0.79
+r = 0.47
+r = 0.90
+Wooden crates
+r = 0.80
+r = 0.36
+r = 0.83
+b  NSD · Participant subj01
+Image → brain
+Region completion · LOC shown
+Seen image
+Measured
+Predicted
+Measured
+V1 only
+V1 + image
+Birds · 32303
+r = 0.61
+r = 0.45
+r = 0.64
+Aircraft · 12214
+r = 0.61
+r = 0.54
+r = 0.74
+Bear · 39095
+r = 0.54
+r = 0.48
+r = 0.79
+Response z
+Figure 8. Encoding and completion for additional test images. For LAION-fMRI sub-01 and NSD subj01, the left columns pair each
+measured response with the pattern predicted from the image. The right columns focus on LOC (orange outline) and show how its predicted
+response changes when the model receives the image along with measured V1. We standardize each encoding map across all modeled
+voxels and each completion map across LOC voxels. The printed r is the Pearson correlation between the predicted and measured patterns
+across those voxels. We chose visually distinct images with high correlations on both tasks and higher LOC correlations when the image
+was available.
+21
+
+
+L
+R
+L
+R
+−2.5
+0.0
+2.5
+a  LAION-fMRI
+Seen image
+sub-03
+Measured
+Predicted
+sub-05
+Measured
+Predicted
+sub-06
+Measured
+Predicted
+sub-07
+Measured
+Predicted
+Straw
+r = 0.71
+r = 0.83
+r = 0.69
+r = 0.73
+Barrel
+r = 0.55
+r = 0.72
+r = 0.57
+r = 0.58
+b  NSD
+Seen image
+subj02
+Measured
+Predicted
+subj05
+Measured
+Predicted
+subj07
+Measured
+Predicted
+Horses · 57838
+r = 0.53
+r = 0.67
+r = 0.48
+Bird · 49152
+r = 0.51
+r = 0.50
+r = 0.33
+Response z
+Figure 9. Encoding the same images across participants. Each row shows responses to one image shared by the participants of that
+dataset. Each pair of maps compares the measured and predicted activity for one participant. Contours mark V1, V4, LOC, FFA, PPA, and
+EBA. Map scaling and pattern correlations follow Fig. 8. To choose the rows, we averaged each test image’s pattern correlation over the
+participants shown. Among eligible images that had not appeared in earlier figures, we chose the one closest to the 90th percentile of these
+averages for the upper row and the one closest to the median for the lower row.
+22
+
+
+(a) LAION-fMRI · brain-to-caption · sub-01
+a close up of a bunch of flowers in a
+garden
+a red and white flag with a blue sky
+in the background
+a close up of a camera with a lens
+a city skyline with a large body of
+water and a bridge in the
+background.
+a white and red flag with a blue sky
+in the background
+a board game with pieces and cards
+and cards.
+(b) NSD · brain-to-image and caption · subj01
+→
+nsd33171
+nsd29983
+a giraffe standing in a field next to a
+tree.
+→
+nsd19292
+nsd28997
+a bathroom with a sink, toilet, and a
+mirror.
+→
+nsd41566
+nsd72410
+a living room with a couch and a
+television
+Figure 10. Additional decoding examples for LAION-fMRI sub-01 and NSD subj01. (a) The caption beneath each LAION-fMRI
+image was generated from the participant’s fMRI response. (b) For NSD, the caption and the retrieved photograph both come from the
+response to the image on the left. The photograph on the right is the nearest match to the predicted features in the gallery of Fig. 3(c). We
+selected examples for agreement with the visible content and for variety across scenes. The captions reproduce the model’s wording.
+23
+
+
+LAION-fMRI  |  Brain-to-caption examples
+Participant sub-03
+(a) Balloons
+a close up of a bunch of red and
+white balloons
+(b) Tree trunk
+a large tree with a green leafy
+plant in the foreground.
+Participant sub-05
+(c) Wine glasses
+a large, glass of wine is shown in a
+glass on a wooden table.
+(d) Binders
+a wall of a lot of books with a red
+cover.
+Participant sub-06
+(e) Lettuce
+a close up of a pile of green leaves
+(f) Apple
+a close up of a bowl of red apples
+Participant sub-07
+(g) Bed
+a white bed with a white bed and a
+white pillows
+(h) Crepes
+a plate of food with a white plate
+and a plate of food on it.
+Figure 11. Captions generated from LAION-fMRI responses. Each row shows two THINGSplus images viewed by one participant.
+Starting with the highest per-image CIDEr scores, we read the candidate captions and chose examples that described visible content and
+covered different objects across participants. The captions retain the model’s wording. In (f), for example, the model identifies the apple
+and adds a bowl that is absent from the image.
+24
+
+
+NSD  |  Brain-to-image and caption examples
+Participant subj02
+(a) Clock tower
+→
+a large clock
+tower with a
+clock on top.
+nsd63081   →   coco359110
+(b) Cat
+→
+a cat laying on
+top of a bed.
+nsd24202   →   coco234217
+Participant subj05
+(c) Fire hydrant
+→
+a red and white
+fire hydrant on a
+sidewalk.
+nsd62683   →   nsd48623
+(d) Bear
+→
+a bear is
+standing in the
+grass near a
+tree.
+nsd59817   →   nsd34153
+Participant subj07
+(e) Living room
+→
+a living room with
+a couch and a
+table
+nsd03687   →   coco67046
+(f) Sheep
+→
+a herd of sheep
+grazing in a field.
+nsd69616   →   coco349892
+Figure 12. Retrieval and captioning from NSD responses. The left image in each pair is the stimulus. The right image is the closest
+match to the predicted features in the gallery of Fig. 3(c). A coco prefix identifies gallery photographs outside NSD. The caption beside
+each pair was generated from the response to the stimulus. For each participant, we read the captions in descending order of per-image
+CIDEr and selected the first two cases where the caption described the scene and the retrieved photograph depicted no people. We excluded
+stimuli already shown for another participant.
+25
+
+
+−1.5
+0.0
+1.5
+LAION-fMRI · Participant sub-01
+Stimulus
+Measured
+Image only
+V1 only
+V1 + image
+Predicted
+Shape
+r = 0.76
+r = 0.77
+r = 0.85
+Gabor
+r = 0.80
+r = 0.78
+r = 0.87
+Classic illusion
+r = 0.78
+r = 0.71
+r = 0.85
+Cropped object
+r = 0.66
+r = 0.76
+r = 0.82
+Unusual
+r = 0.68
+r = 0.36
+r = 0.77
+Selfmade
+r = 0.73
+r = 0.55
+r = 0.78
+Response (z-scored β)
+Figure 13. Conditional predictions for additional out-of-distribution stimuli. Each row compares the measured response outside V1
+in LAION-fMRI sub-01 with the patterns predicted from the image alone, measured V1 alone, and both together. Measured responses,
+including the V1 input, are averaged over four viewings. All maps share a response scale. The orange outline marks V1, and r is the
+Pearson pattern correlation across the 14,692 target voxels for the image shown. The classic-illusion stimulus is a Kanizsa control. We
+chose six categories after inspecting the scores. Within each, we kept images for which the combined correlation exceeded both single-
+input correlations by at least 0.05 and show the one with the highest combined correlation. Table 7 gives the results for all 371 stimuli.
+26

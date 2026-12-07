@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-11-06</span>
+      <span class="dpr-home-dashboard-kicker">2026-11-28 ~ 2026-12-07</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 0 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 15 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
-    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>2 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>0</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>0</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>4</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-11-06 23:41:13 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-07 11:47:57 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日无新推荐，系统未产出可展示论文。</p>
+<p>本期从15篇文献中精读4篇、速读11篇，聚焦多模态神经影像的可解释图表示与时空协方差网络迁移。最值得关注的是两项9.0分工作：可解释生成式图注意力用于多模态神经影像重建，以及时空协方差网络在多尺度fMRI分析中的可迁移性。普通读者可优先看这两篇，再结合速读中的脑网络能量原理与跨模态检索思路，理解方法如何落地。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">0 篇</strong>
+    <strong class="dpr-home-dashboard-count">4 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Interpretable generative graph attention for representation learning and reconstruction of multimodal neuroimaging data">Interpretable generative graph attention for representation learning and reconstruction of multimodal neuroimaging data</span></li><li><span class="dpr-home-dashboard-paper-title" title="Transferability of Spatiotemporal coVariance Neural Networks for Multiscale fMRI Analysis">Transferability of Spatiotemporal coVariance Neural Networks for Multiscale fMRI Analysis</span></li><li><span class="dpr-home-dashboard-paper-title" title="Reproducible Recurrent Patterns in Resting-State Brain Networks">Reproducible Recurrent Patterns in Resting-State Brain Networks</span></li></ul>
   </div>
-
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">fbn <strong>4</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -91,12 +91,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">速读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">0 篇</strong>
+    <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p class="dpr-home-dashboard-empty">今日暂无推荐。</p>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Minimum Energy Principle for Dynamic Brain Network Interactions">Minimum Energy Principle for Dynamic Brain Network Interactions</span></li><li><span class="dpr-home-dashboard-paper-title" title="Same Patient, Same Disease: One Anatomy-Aware Embedding for 2D-3D Brain MRI Retrieval">Same Patient, Same Disease: One Anatomy-Aware Embedding for 2D-3D Brain MRI Retrieval</span></li><li><span class="dpr-home-dashboard-paper-title" title="Joint Bayesian Network-informed Functional Inference for Highly Correlated Functional Variables">Joint Bayesian Network-informed Functional Inference for Highly Correlated Functional Variables</span></li></ul>
   </div>
-
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">hginff <strong>7</strong></span><span class="dpr-home-dashboard-tag">fbn <strong>4</strong></span></div>
 </section>
 </div>
 
