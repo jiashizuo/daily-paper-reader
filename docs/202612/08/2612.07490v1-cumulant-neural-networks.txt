@@ -1,0 +1,3603 @@
+Cumulant Neural Networks
+Andrea Cavallo
+Elvin Isufi
+Delft University of Technology, Delft, Netherlands
+{a.cavallo, e.isufi-1}@tudelft.nl
+Abstract
+Relational inductive biases encode known
+structure among data variables into neu-
+ral networks, improving parameter efficiency
+and generalization.
+If these relations are
+unknown, statistical moments can provide
+a proxy for them.
+For example, CoVari-
+ance Neural Networks (VNNs) use the sam-
+ple covariance as a graph inductive bias.
+This draws analogies with Principal Com-
+ponent Analysis (PCA), and improves ex-
+pressivity and stability to finite-sample er-
+rors. Yet, the covariance captures only pair-
+wise relations, thus neglecting multi-way in-
+teractions and non-Gaussian behaviors. To
+fill this gap, we introduce CUmulant NEu-
+ral networks (CUNEs), graph neural net-
+works that use fourth-order cumulants, con-
+tracted into a bank of graphs, as relational
+inductive biases.
+Via graph-spectral analy-
+sis, we show that CUNEs are the counterpart
+of algebraic Independent Component Anal-
+ysis in the same way VNNs are of PCA.
+We prove that CUNEs are stable to finite-
+sample estimation errors of covariances and
+cumulants, with a perturbation that depends
+on the sharpness of the learned filters in-
+stead of the separation or absolute kurtosis
+of the sources in the data, as for algebraic
+ICA. On synthetic and real electrocardiogra-
+phy data, CUNEs outperform algebraic and
+neural baselines, with the largest gains when
+labels are scarce.
+1
+INTRODUCTION
+Relational inductive biases (Battaglia et al., 2018;
+Bronstein et al., 2017) specify which entities of the
+data interact and process every interaction with a
+shared rule.
+For example, a convolution on images
+relates neighboring pixels, on graphs connected nodes.
+The rule has a fixed number of parameters regard-
+less of the number of entities, which restricts the de-
+grees of freedom of the model and improves generaliza-
+tion. However, the paradigm requires a known struc-
+ture (grids, graphs), which might be unavailable.
+If the structure is unknown it can be inferred from the
+data (Battaglia et al., 2018, Section 4.1.2), and statis-
+tical moments are a principled source. The covariance
+quantifies how strongly each pair of variables co-varies,
+i.e., a pairwise relational structure; higher-order cu-
+mulants quantify the multi-way dependence that no
+pairwise structure expresses, and vanish for Gaussian
+data. The order of the moment therefore sets the or-
+der of the relations the bias can encode. Cumulants
+are useful for modeling across applications, such as co-
+activation patterns in brain regions (Hindriks et al.,
+2024; Santoro et al., 2023), multi-way transmission in
+epidemic spreading (Santoro et al., 2023), and non-
+Gaussian co-fluctuations in financial time series (San-
+toro et al., 2023; Palomar, 2024).
+Due to their effectiveness in providing structural infor-
+mation, covariances are often employed as inductive
+biases in neural networks, mostly as graphs.
+While
+in some works this approach is heuristic (Bessadok
+et al., 2022; Li et al., 2021; Liao et al., 2022; Li et al.,
+2020), coVariance Neural Networks (VNNs) (Sihag
+et al., 2022, 2026) theoretically study the framework of
+graph neural networks applied on a graph defined by
+the data sample covariance. Their main findings are
+that VNNs draw analogies with Principal Component
+Analysis (PCA), since via graph spectral analysis they
+learn polynomial filtering functions in the same space
+where PCA projects data; they are provably more sta-
+ble than PCA to finite-sample estimation errors; and
+they inherit advantageous properties of GNNs such
+as reduced number of parameters and transferability
+across dimensionalities and resolutions (Sihag et al.,
+2023). This analysis provides a deep connection be-
+tween statistics-based data processing techniques like
+PCA and neural learning with inductive biases. How-
+ever, the current analysis is limited to covariance in-
+formation, which is insufficient in several real-world
+arXiv:2612.07490v1  [cs.LG]  4 Dec 2026
+
+
+Cumulant Neural Networks
+complex systems.
+To fill this gap, we introduce and study CUmulant
+NEural networks (CUNEs), graph-based neural net-
+works that leverage data cumulants as relational in-
+ductive biases to solve a downstream task.
+CUNEs
+consist of two stages: the covariance stage uses the
+sample covariance as a graph, while the higher-order
+stage operates on graphs defined by matrix projec-
+tions of the data cumulants. Similarly to how VNNs
+draw analogies with PCA, we show that via graph-
+spectral analysis that CUNEs are connected to alge-
+braic Independent Component Analysis (ICA, in par-
+ticular FOBI (Cardoso, 1989) and JADE (Cardoso and
+Souloumiac, 1993) implementations), where cumulants
+are used to identify independent sources underlying
+observations.
+Since a statistics-based inductive bias
+is inherently subject to estimation errors, we bound
+CUNEs’ response to such perturbations, whose sta-
+bility is governed by the learned frequency response
+rather than by how well the sources are separated in
+the cumulant bank, which conditions the estimates of
+algebraic ICA. Moreover, CUNEs are trained end-to-
+end on a downstream task, ensuring that cumulant in-
+formation is processed in a task-aware manner. This
+differs from traditional pipelines relying on ICA for
+task-agnostic feature preprocessing (Yang et al., 2011;
+Yu and Chou, 2008; Huang and Zheng, 2006; Villa
+et al., 2011; Falco et al., 2014), which might discard
+task-relevant information and be detrimental for per-
+formance. Finally, we empirically show that, on syn-
+thetic and real electrocardiography data, CUNEs out-
+perform algebraic and neural baselines, demonstrating
+the practical value of cumulant-based relational biases,
+and achieve stable performance under statistical per-
+turbations.
+2
+PRELIMINARIES
+Setting and Higher-Order Statistics.
+Consider
+T observations, independent unless otherwise stated,
+of an N-dimensional zero-mean random vector x =
+[x1, . . . , xN]⊤∈RN. The covariance matrix is C =
+E[xx⊤], with empirical estimate ˆC. To capture non-
+Gaussian characteristics, we utilize fourth-order mo-
+ments and cumulants. The fourth-order moment of the
+variables xi, xj, xk, xl is E[xixjxkxl]. The correspond-
+ing fourth-order cross-cumulant is defined element-
+wise as:
+cum(xi,xj, xk, xl) = E[xixjxkxl] −E[xixj]E[xkxl]
+−E[xixk]E[xjxl] −E[xixl]E[xjxk].
+(1)
+Unlike raw moments, fourth-order cumulants vanish
+for Gaussian vectors and whenever one argument is
+independent of the others, so they isolate the multi-
+way dependence that the covariance cannot express.
+ICA, FOBI and JADE. ICA (Hyv¨arinen and Oja,
+2000; De Lathauwer et al., 2000) models the observa-
+tions as an unknown linear mixture x = Bs of sta-
+tistically independent, non-Gaussian sources s ∈RD,
+with mixing matrix B ∈RN×D. Throughout, we con-
+sider the standard square case D = N with B invert-
+ible. ICA aims to estimate a demixing matrix ˆB such
+that the recovered signals ˆs = ˆBx approximate the
+true sources s up to scaling and permutation.
+Al-
+gebraic ICA methods such as FOBI (Cardoso, 1989)
+and JADE (Cardoso and Souloumiac, 1993) compute
+ˆB from fourth-order cumulants in two stages. First,
+a linear whitening transformation Bwhite ∈RN×N,
+typically Bwhite = C−1/2, is applied to the observa-
+tions x to yield uncorrelated, unit-variance signals z =
+Bwhitex. Under the model, z = Vs with V = C−1/2B
+orthogonal, so whitening reduces the unknown mix-
+ing to an unknown rotation.
+Second, they exploit
+the fourth-order cumulants of the whitened signal z
+through the cumulant contraction operator, defined for
+any matrix A ∈RN×N as
+[Qz(A)]ij = E
+
+(z⊤Az) zizj
+
+−Rij tr(AR)
+(2)
+−[RAR]ij −[RA⊤R]ij,
+where R = E[zz⊤].
+Under the model, there exists
+an orthogonal matrix V that diagonalizes Qz(A) for
+every A, and its columns are the whitened source di-
+rections. FOBI and JADE differ in which contractions
+they use to estimate V. FOBI uses the single matrix
+Qz(I), whose eigenvalues under the ICA model are the
+excess kurtoses κ1, . . . , κN of the sources, and recovers
+V by eigendecomposition.
+This requires the source
+kurtoses to be distinct. JADE constructs the set of
+cumulant matrices M = {Mkl | 1 ≤k ≤l ≤N},
+Mkl = ζkl Qz(eke⊤
+l ), where ek is the k-th canonical
+basis vector of RN and ζkl =
+√
+2 if k̸ = l, ζkl = 1 other-
+wise. This remains identifiable with repeated non-zero
+kurtoses, at the cost of O(N 2) matrices. Then, JADE
+estimates V by jointly diagonalizing all matrices in
+M. The final demixing matrix is ˆB = V⊤Bwhite. In
+practice, C is replaced by ˆC.
+Covariance Filters and Neural Networks.
+Let
+ˆC = ˆUˆL ˆU⊤be the eigendecomposition of the sample
+covariance.
+A coVariance Filter (VF) (Sihag et al.,
+2022) processes a signal x ∈RN as a polynomial in ˆC,
+H(ˆC) x =
+Q
+X
+q=0
+θq ˆCqx,
+(3)
+with learnable coefficients θq ∈R and order Q. In the
+covariance eigenbasis, ˆU⊤H(ˆC)x = θ(ˆL) ˆU⊤x with
+
+
+Andrea Cavallo, Elvin Isufi
+θ(ˆλ) = P
+q θqˆλq. That is, the filter projects the signal
+onto the principal directions, as PCA does, but instead
+of keeping the leading ones it applies a learned re-
+sponse θ(ˆλi) to each direction according to its variance
+ˆλi. Formally, (3) is a graph convolutional filter (Isufi
+et al., 2024; Gama et al., 2020b) in which ˆC encodes
+the pairwise relations between the N nodes (i.e., a
+graph shift operator). To process multi-channel sig-
+nals X ∈RN×F and map them to F ′ features per node,
+while increasing expressivity, the filter is extended to
+a filter bank with weight matrices Wq ∈RF ×F ′, fol-
+lowed by a non-linearity σ(·):
+Y = σ
+
+Q
+X
+q=0
+ˆCq X Wq
+
+.
+(4)
+Stacking such layers yields a VNN (Sihag et al., 2022).
+3
+CUMULANT FILTERS AND
+NEURAL NETWORKS
+The building block of CUNEs is the CUmulant Filter
+(CUF), consisting of two stages: a covariance stage
+and a higher-order stage, following the whitening-
+projection stages of FOBI/JADE. Unlike ICA meth-
+ods, however, these stages are implemented by graph
+filters on a graph defined by covariance or cumulants,
+as we elaborate next. Figure 1 summarizes the imple-
+mentation of FOBI/JADE, CUFs and CUNEs.
+Covariance Stage. The covariance stage of the CUF
+is a VF as in (3): z = Hv(ˆC)x = PQ
+q=0 θq ˆCqx.
+Higher-Order Stage. The higher-order stage of the
+CUF is a multi-graph filterbank whose shift operators
+are cumulant contractions of the output of the covari-
+ance stage. Specifically, given a bank of R contrac-
+tion matrices {Ar}R
+r=1, Ar ∈RN×N symmetric (whose
+choice we discuss below), we compute the matrices
+˜
+Mr = Qz(Ar), r = 1, . . . , R, using (2) on the centered
+output signals of the covariance stage z. To avoid nu-
+merical issues while preserving the relative scale of the
+R matrices, we normalize them jointly by the largest
+spectral norm, i.e., ˆ
+Mr = ˜
+Mr/ maxr′ ∥˜
+Mr′∥2. We use
+these matrices as shift operators of graph convolutional
+filters that we term Higher-Order Filters (HOFs). We
+aggregate the outputs of the HOFs via a convex com-
+bination with coefficients ξr (e.g., ξr = 1/R for aver-
+aging). Overall, the higher-order stage reads
+y =
+R
+X
+r=1
+ξrHr( ˆ
+Mr)z =
+R
+X
+r=1
+ξr
+ Q
+X
+q=0
+ϕr,q ˆ
+Mq
+r
+!
+z,
+(5)
+where ϕr,q are learnable parameters of the r-th filter.
+Contractions.
+Since Qz(·) is linear in its argu-
+ment and all its outputs share the eigenbasis V un-
+der the ICA model, the bank {Ar} determines which
+fourth-order dependencies the HOFs see, in the same
+way the type of contractions distinguishes FOBI from
+JADE. We consider two variants. (i) Identity (R = 1,
+A1 = I): the shift operator is the FOBI matrix Qz(I).
+(ii) Learned (Ar = ara⊤
+r , r = 1, . . . , R): the contrac-
+tion directions ar ∈RN, ∥ar∥2 = 1, are trainable pa-
+rameters optimized end-to-end together with the filter
+coefficients, so that the network selects which fourth-
+order dependencies each HOF sees (i.e., it learns the
+relational structure). A suitable direction separates all
+sources whenever at most one is Gaussian, and multi-
+ple directions increase the separation margin of each
+pair across the bank, as in JADE. We initialize ar at
+random.
+Generalization to Neural Networks.
+To in-
+crease the expressivity of the model and handle multi-
+dimensional feature transformations, we extend the
+single-channel filters of CUFs to multi-layer filterbank
+architectures, and we add non-linearities in the higher-
+order stage. Consider Lc layers in the covariance stage
+and Lh layers in the higher-order stage, L = Lc + Lh,
+and consider a data record that consists of B ob-
+servations {Xb}B
+b=1, Xb ∈RN×F0.
+Let the latent
+representations at layer ℓbe collected in the matrix
+Z(·)
+ℓ
+∈RN×Fℓ, where Fℓis the feature size and (·) is
+(cov)/(ho) depending on the stage.
+The covariance
+stage acts on each observation b separately,
+Z(cov)
+ℓ,b
+=
+Q
+X
+q=0
+ˆCqZ(cov)
+ℓ−1,bWℓ,q,
+ℓ= 1, . . . , Lc,
+(6)
+with Z(cov)
+0,b
+= Xb, and the contractions
+ˆ
+Mr are
+computed from the channel-averaged outputs ¯zb =
+1
+FLc Z(cov)
+Lc,b 1.
+We introduce a map Γ that turns
+the collection {Z(cov)
+Lc,b }B
+b=1 into the node features
+Z(ho)
+Lc
+∈
+RN×F ′
+Lc
+of the higher-order stage,
+and
+we use two instances.
+For single-observation tasks
+(i.e., B
+= 1), Γid is the identity (F ′
+Lc
+= FLc),
+while for multi-observation tasks (B > 1), Γcov =
+[ˆC1
+z, . . . , ˆCFLc
+z
+] concatenates the per-channel covari-
+ances ˆCf
+z =
+1
+B
+P
+b zf
+b (zf
+b )⊤, where zf
+b is the centered
+f-th column of Z(cov)
+Lc,b , so that node n carries its covari-
+ances with all nodes in every channel and F ′
+Lc = NFLc.
+Each branch r = 1, . . . , R of the higher-order stage is:
+Z(ho)
+ℓ,r
+= ρ
+ Q
+X
+q=0
+ˆ
+Mq
+rZ(ho)
+ℓ−1,rWℓ,r,q
+!
+,
+ℓ= Lc + 1, . . . , L
+with Z(ho)
+Lc,r = Z(ho)
+Lc
+for all r, where Wℓ,r,q ∈RFℓ−1×Fℓ
+are the branch-specific learnable weight matrices (FLc
+
+
+Cumulant Neural Networks
+Input
+Covariance Stage
+Higher-Order Stage
+Output
+x
+VF Bank
+VF Bank
+Contraction bank
+ˆ
+Mr = Qz(Ar)
+HOF Bank 2
+σ
+HOF Bank 2
+HOF Bank 1
+σ
+HOF Bank 1
+HOF Bank R
+σ
+HOF Bank R
+:
+:
+:
+P
+r ξr
+Readout
+y
+Γ
+ˆ
+Mr
+x
+VF: z = Hv(ˆC)x
+Contraction bank
+ˆ
+Mr = Qz(Ar)
+HOF: u2 = H2( ˆ
+M2)z
+HOF: u1 = H1( ˆ
+M1)z
+HOF: uR = HR( ˆ
+MR)z
+:
+P
+r ξr
+Readout
+y
+ˆ
+Mr
+x
+Whitening: z = ˆC−1/2x
+Contraction
+Qz(A)
+Eigendec. / JAD →V
+Project: u = V⊤z
+Readout
+y
+FOBI
+JADE
+CUF
+CUNE
+signal
+shift operator
+Figure 1: Comparison between algebraic ICA (FOBI and JADE), CUF, and CUNE. FOBI and JADE fix the contraction
+(A = I, resp. A = eke⊤
+l ), recover the source basis V by eigendecomposition or joint diagonalization, and are followed by a
+separately trained readout. CUF and CUNE use the identity or learned directions Ar = ara⊤
+r , replace the diagonalization
+with polynomial higher-order filters (HOFs) on ˆ
+Mr, and are trained end-to-end with the readout. In the CUNE, Γ turns
+the covariance-stage output into the node features of the higher-order stage, while the contraction bank is computed from
+that output directly. The banks of VFs and HOFs are composed of multiple filters in parallel as per (6).
+is replaced by F ′
+Lc at ℓ= Lc + 1) and ρ(·) is a
+pointwise non-linear activation function. At the last
+layer, we mix the outputs of the R branches by a
+convex combination ZL = PR
+r=1 ξrZ(ho)
+L,r .
+In prac-
+tice, we set ξr = 1/R. The output ZL can be used
+directly for the downstream task or fed to a sub-
+sequent readout module.
+We denote a full CUNE
+architecture as ZL = Ψ(ˆC, M, {Xb}B
+b=1, W), where
+M = { ˆ
+Mr}r=1,...,R and W collects all trainable pa-
+rameters.
+We discuss CUNE’s optimization in Ap-
+pendix A.1.
+4
+THEORETICAL ANALYSIS
+We analyze the theoretical properties of CUNEs.
+First, we show via spectral analysis that CUFs op-
+erate in the same spectral space as FOBI and JADE,
+making them a principled approach. Then, we prove
+that CUNEs’ stability to finite-sample estimation er-
+rors does not depend on the separation of the sources
+in the cumulant bank, but instead on the sharpness of
+their frequency response, allowing them to maintain
+stability in settings where ICA suffers (e.g., sources
+with close kurtosis for FOBI). Theorem 1 is stated
+for Γ = Γid; Corollary 1 in the Appendix extends
+it to Γcov. Finally, in Appendix A.2, we prove that
+CUNEs’ computational complexity scales as O(N 2)
+with the sample dimensions, matching FOBI and im-
+proving over JADE. We provide all proofs in the Ap-
+pendix.
+4.1
+Spectral Analysis and ICA
+We characterize the spectral behavior of the two stages
+of the CUF. In the covariance stage, the VF learns a
+polynomial θ(ˆΛ) = θ(ˆλi) defined by the coefficients θq
+that acts on each covariance eigenvalue λi separately
+(cf. Section 2). In the higher-order stage, we define
+the r-th higher-order Fourier transform as ¯z = ˆVT
+r z,
+where
+ˆ
+Mr =
+ˆVr diag(µr,1, µr,2, . . . , µr,N) ˆVT
+r is the
+eigendecomposition of the r-th contraction Qz(Ar). If
+the output of the covariance stage follows the whitened
+ICA model z = Vs, then we have, for every A,
+Qz(A) = V diag
+ κ1vT
+1 Av1, . . . , κNvT
+NAvN
+
+VT.
+(7)
+Hence, all contractions share the eigenbasis V and all
+the R higher-order Fourier transforms map to the same
+space (i.e., the source space), up to the ordering and
+sign of the axes. Ar determines the frequency attached
+to each source m, µr,m = κmvT
+mArvm. For the iden-
+tity variant, µm = κm, so the spectral axis of the HOF
+is the excess kurtosis of the sources. For the learned
+variant, µr,m = κm(vT
+mar)2, so the kurtosis of source
+m is weighted by its alignment with the learned di-
+rection ar. Applying the higher-order Fourier trans-
+form shows that the HOF in (5) learns a polynomial
+function ϕr(µr,m) = PQ
+q=0 ϕr,qµq
+r,m operating on each
+eigenvalue separately. HOF-identity is therefore a fil-
+
+
+Andrea Cavallo, Elvin Isufi
+^¸N
+^¸1
+0
+2
+4
+6
+Freq. response
+Covariance stage ^C
+¸ ¡1=2
+VF µ(^¸)
+^¹1
+^¹3 = ^¹4
+^¹5
+0.0
+0.5
+1.0
+tie
+Identity: Qz(I), ^¹m = ∙m
+FOBI
+HOF Á(^¹)
+^¹1
+^¹2 ^¹4
+^¹3
+^¹5
+0.0
+0.5
+1.0
+Learned: Qz(aa > ), ^¹m = ∙m(v >
+m a)2
+JADE
+HOF Á(^¹)
+source m = 1
+source m = 2
+source m = 3
+source m = 4
+source m = 5
+Figure 2: Spectral interpretation of FOBI, JADE and CUF. (Left) In the covariance eigenbasis, FOBI and JADE whiten
+via λ−1/2, while the VF applies a polynomial. (Center) With the identity contraction, the spectral axis is the source excess
+kurtosis κm; sources 3 and 4 have equal kurtosis and share an eigenvalue, so FOBI and the HOF select both. (Right)
+With a learned direction a, the axis becomes κm(v⊤
+ma)2, breaking the tie, and both HOF and JADE can select source 3.
+In both cases, the HOF learns a polynomial on the same spectral axis on which FOBI and JADE act as band-pass filters.
+ter on source kurtosis, while HOF-learned is a filter on
+a spectral axis defined by ar.
+Using this spectral analysis, we connect the CUF to
+FOBI and JADE, which can also be interpreted as
+spectral functions in the CUF’s Fourier space. In par-
+ticular, the whitening operation corresponds to a filter
+λ−1/2 in the space of covariance eigenvectors, while
+source selection corresponds to band-pass filters local-
+ized around the eigenvalue of the selected source in the
+(jointly) diagonalized basis for both FOBI and JADE.
+This indicates that CUFs operate in the same spectral
+space as FOBI and JADE and, via polynomial interpo-
+lation, the FOBI and JADE spectral transformations
+are within the space of reachable functions of CUFs
+(cf. Theorem 2 in Appendix A.3). Figure 2 shows ex-
+ample frequency responses of CUF, FOBI and JADE.
+Differently from ICA, CUFs process the contraction
+matrix eigenspectrum via filtering functions that are
+optimized to solve the downstream task directly, and
+do not explicitly compute the sources. This prevents
+the risk of discarding task-relevant information during
+source recovery, and positions CUFs and CUNEs as
+ICA-inspired methods with a different end goal (task
+performance instead of source recovery). This analysis
+extends analogous results linking VNNs to PCA (Sihag
+et al., 2022, Theorem 1) to CUNEs and ICA.
+4.2
+Stability to Finite-Sample Errors
+CUNEs estimate their shift operators from data at
+both the covariance and the higher-order stage.
+In
+practice, this introduces estimation errors that re-
+sult in perturbations of the output of CUNEs, po-
+tentially worsening their performance and hindering
+reproducibility across experiments with different mo-
+ment estimations. To measure this risk, we quantify
+how the errors related to these estimations propagate
+to the output, treating them as structural perturba-
+tions of the two graphs. We assume the following.
+Assumption 1 (Finite Eighth Moments): The
+observations
+have
+finite
+eighth
+moment,
+m8
+=
+E[∥x∥8
+2] < ∞, and the fourth-order cumulant tensor
+Tx of x has finite Frobenius norm τ = ∥Tx∥F .
+Assumption 2 (Bounded, Lipschitz Filters): Ev-
+ery covariance filter Hv(C) in the Lc layers of the
+covariance stage has a frequency response θ(λ) that
+is PC-Lipschitz on an interval containing the eigen-
+values of C, ˆC, i.e., |θ(λi) −θ(λj)| ≤PC|λi −λj|,
+and ∥Hv(C)∥2 ≤BC. Every HOF frequency response
+ϕr(µ) is PH-Lipschitz on [−2, 2], with ∥Hr(Mr)∥2 ≤
+BH.
+Assumption 3 (Non-Degenerate Bank): The un-
+normalized population contractions
+¯
+Mr = Qz(Ar)
+satisfy maxr ∥¯
+Mr∥2 ≥γ > 0.
+Theorem 1 (Stability of CUNE) Consider
+a
+CUNE with Lc layers in the covariance stage, Lh
+in the higher-order stage, filterbanks of F channels
+and R branches with a non-expansive nonlinearity ρ
+with ρ(0) = 0.
+Let L = Lc + Lh and zL,ˆzL be its
+outputs computed with the population and the sample
+statistics, respectively.
+Assume BH ≤1, BC ≤1.
+Under Assumptions 1–3,
+∥ˆzL −zL∥2 ≤OP
+ 
+F L−1 ∥C∥2
+N
+√
+T
+"
+LhPHF 4Lc−4N
+γ
+
+∥C∥2 α2 + LcPCταF
+N
+
++ LcPC
+#
+∥x∥2
+!
+,
+(8)
+where α2 = maxr ∥Ar∥2 and αF = maxr ∥Ar∥F . For
+CUNE-identity α2 = 1, αF =
+√
+N; for CUNE-learned
+with unit directions α2 = αF = 1.
+Theorem 1 identifies the factors that govern the sta-
+bility of CUNEs and positions them with respect to
+VNNs and algebraic ICA. First, the bound decays as
+O(T −1/2) in the number of samples, analogously to
+moment estimators and VNNs, and increases with the
+
+
+Cumulant Neural Networks
+dimension as O(N 2) due to the contraction estima-
+tion. Second, CUNE-identity and CUNE-learned dif-
+fer only through α2, αF and through γ.
+The iden-
+tity contraction has a larger argument (∥I∥F =
+√
+N),
+so it is more sensitive to errors propagated from the
+covariance stage, but under the ICA model its γ
+is the largest absolute kurtosis, maxm |κm|, whereas
+for the learned variant γ = maxr,m |κm|(v⊤
+mar)2 ≤
+maxm |κm|, smaller in general. In both cases, a smaller
+γ indicates less fourth-order information and noisier
+contraction estimates.
+CUNEs can counteract this
+by learning a flatter frequency response (i.e., smaller
+PH) and preventing an uninformative graph from neg-
+atively affecting their performance. FOBI and JADE,
+instead, lack this flexibility. Third, the Lipschitz con-
+stants PC, PH encode the stability–expressivity trade-
+off familiar from GNNs (Gama et al., 2020a) and
+VNNs (Sihag et al., 2022), where sharper frequency
+responses discriminate better between sources but am-
+plify estimation errors. Differently from VNNs, how-
+ever, the covariance filter enters the higher-order shift
+operator inside the contraction, so its error reaches the
+output also through the HOFs and PC is multiplied by
+PH/γ. This compounding is specific to the cumulant
+structure and differentiates this analysis from (Sihag
+et al., 2022). Fourth, CUNEs’ robustness is more con-
+trollable than in algebraic ICA. For FOBI, the error
+of the recovered rotation scales with the inverse gap
+between the kurtoses of each pair of sources (Mietti-
+nen et al., 2015), so two sources with similar kurto-
+sis make it unstable, and undefined at equality. For
+JADE, it scales with the inverse of the sum of sources’
+squared kurtoses (Miettinen et al., 2015), so pairs of
+near-Gaussian sources are ill-conditioned.
+Both are
+properties of the data, and ICA must resolve every
+pair to deliver the rotation. A CUNE never estimates
+the rotation, since it outputs a Lipschitz function of
+the contraction, and its constant is PH/γ. The data
+enter only through γ, while the pairwise margins are
+replaced by PH, a property of the learned response.
+So, the filter is sharp only for the pairs the task needs
+to separate, and sources it does not need to distinguish
+can be treated jointly at no stability cost. Moreover,
+Theorem 1 assumes only moment conditions (Assump-
+tions 1–3), not the ICA model, so stability holds even
+when independence is violated, whereas the guaran-
+tees of ICA hinge on the model. Finally, the theorem
+is both a practical and a theoretical guarantee.
+In
+practice, it certifies that a trained CUNE transfers to
+data whose statistics are estimated from a different or
+smaller sample (the setting of Section 5.3) and it lists
+the quantities one can act on to limit the degradation:
+more observations, smoother filters (regularizing PC
+and PH following existing work (Gao and Isufi, 2022)),
+smaller contraction arguments, and a well-conditioned
+bank. In theory, CUNEs are defined through popula-
+tion moments that are never available, so the bound
+states the estimation error of the whole architecture,
+not only of its shift operators.
+5
+EXPERIMENTS
+We evaluate CUNEs under different settings.
+First,
+we assess differences between CUNE-learned, CUNE-
+identity and baselines in a controlled synthetic setup.
+Then,
+we evaluate CUNE’s performance on real
+datasets from electrocardiography. In both settings,
+we vary the number of labeled samples available for
+training, to stress the models’ behavior in label-scarce
+scenarios. Finally, we demonstrate the practical im-
+pact of the finite-sample stability of CUNEs. Further
+details on the experimental setting are in Appendix C
+and additional results are in Appendix D. Our code is
+available online1.
+Baselines.
+We implement different families of base-
+lines that highlight specific design choices for CUNEs.
+First, we use the best of three readouts (MLP, logis-
+tic regression and gradient boosting) on raw features
+(Raw Feat.), which ignore statistical moments. Sec-
+ond, we use three linear projections followed by the
+best of the same readouts: PCA, limited to covariance
+information, FastICA (Hyv¨arinen and Oja, 1997) and
+JADE (Cardoso and Souloumiac, 1993), task-agnostic
+ICA implementations.
+Third, VNNs (Sihag et al.,
+2022) adopt CUNE’s graph neural network on statis-
+tics principle, but limited to covariances. Fourth, on
+real data only, SISR (Mehta et al., 2025) implements
+a supervised variant of ICA where sources are esti-
+mated jointly with the downstream task, but requires
+multi-objective optimization.
+5.1
+Synthetic Experiments
+Datasets. We generate synthetic datasets with the
+model x = Wmixs, where s ∈RN has independent,
+unit-variance entries and Wmix is a random N × N
+orthogonal matrix. A few sources are non-Gaussian;
+the remaining ones are Gaussian and act as noise. We
+use a pool of unlabeled samples to compute statistical
+moments, and a smaller, varying number of labeled
+samples to evaluate model performance under differ-
+ent label sizes, decoupled from moment instabilities.
+We assign labels from source information, considering
+three settings.
+In degenerate, we use two Laplace
+sources s0, s1 with identical kurtosis, and assign to
+each sample the binary label |s0| ≥|s1|. This is a chal-
+lenging setting for FOBI/CUNE-identity. In needle,
+1https://github.com/andrea-cavallo-98/CUNE
+
+
+Andrea Cavallo, Elvin Isufi
+25
+50
+100
+200
+400
+1600
+Labelled samples
+0.6
+0.8
+Accuracy
+degenerate
+25
+50
+100
+200
+400
+1600
+Labelled samples
+0.6
+0.8
+1.0
+needle
+25
+50
+100
+200
+400
+1600
+Labelled samples
+0.4
+0.6
+0.8
+multiclass
+10
+20
+50
+100
+200
+Labelled records per class
+0.3
+0.4
+0.5
+Accuracy
+PTB-XL, superclass
+10
+20
+50
+100
+200
+Labelled records per class
+0.3
+0.4
+0.5
+Chapman, superclass
+10
+20
+50
+100
+200
+Labelled records per class
+0.3
+0.4
+0.5
+Chapman, rhythm
+CUNE (learned)
+CUNE (identity)
+VNN
+SISR
+Raw Feat.
+PCA
+FastICA
+JADE
+Figure 3: Accuracy against the number of labelled samples in synthetic (Top) and real-world datasets (Bottom). The
+labeled samples are total for synthetic datasets and per-class for real datasets.
+the binary label encodes whether |s0| exceeds its me-
+dian over the samples, so the classes are balanced, and
+D of the other sources are non-Gaussian distractors
+(the rest are Gaussian). This setting requires supervi-
+sion to identify task-relevant sources. In multiclass,
+we use 4 sources and define labels as arg maxm |sm|.
+Here all sources are task-relevant and the label de-
+pends on their relative magnitudes, so the model must
+exploit the whole source space. We use samples of size
+N = 20 and an unlabeled pool of T = 4000 datapoints
+to compute the covariance and cumulants.
+Discussion.
+Figure 3 (Top) shows that CUNE-
+learned obtains the best performance in most con-
+figurations, with larger gains where labels are scarce.
+CUNE-learned outperforms CUNE-identity, especially
+when the sources’ kurtoses are repeated (i.e., on degen-
+erate), confirming that using multiple contraction ma-
+trices to resolve duplicate kurtoses yields performance
+benefits.
+Among baselines, FastICA and JADE be-
+come competitive if sufficient labels are available, since
+they manage to retrieve source information and cor-
+rectly identify the useful portions. Covariance-based
+methods (VNNs and PCA) and Raw Feat. are less ef-
+fective as they cannot recover source information. Ad-
+ditional experiments in Appendix D.1 show the impact
+of varying T, D. First, the pool has to be large enough
+to estimate a fourth-order statistic (i.e., T > 1000); at
+T = 250 all methods perform close to chance due to
+noisy cumulant estimation. Second, using more dis-
+tractors D in the needle setting increases the gap be-
+tween CUNE-learned and CUNE-identity, since more
+sources produce closer kurtoses, difficult for CUNE-
+identity to distinguish.
+5.2
+Real-Data Experiments
+Datasets.
+We use three corpora from two pub-
+lic databases, PTB-XL (Wagner et al., 2022) and
+Chapman–Shaoxing (Zheng et al., 2022) from Phy-
+sioNet (Pollard et al., 2026).
+Both contain clinical
+12-lead electrocardiograms, i.e., multichannel record-
+ings of the electrical activity of a single heart, mea-
+sured simultaneously at several locations on the body
+surface.
+Every channel therefore observes the same
+underlying electrical source from a different spa-
+tial direction, making this a suitable benchmark for
+source separation-based techniques. The task consid-
+ers records X ∈RN×F , where N = 8 are the eight
+linearly-independent leads and F = 500 are the tem-
+poral recordings (corresponding to 5 seconds at 100
+Hz). Each lead is centered and scaled by training-set
+statistics. All three tasks are five-way classification.
+PTB-XL diagnostic superclass and Chapman di-
+agnostic superclass share the same five labels, which
+group cardiac conditions into coarse categories by the
+shape of an individual heartbeat (one healthy and four
+abnormal classes). Chapman rhythm instead labels
+the timing pattern of successive beats. Since all three
+are imbalanced, we report balanced accuracy. Splits
+are patient-disjoint.
+Test sets hold 1650, 3960 and
+2086 records.
+More details on datasets are in Ap-
+pendix C.1.
+
+
+Cumulant Neural Networks
+10
+20
+50
+100
+200
+500
+Observations
+0
+1
+Emb. pert.
+PTB-XL, superclass
+10
+20
+50
+100
+200
+500
+Observations
+Chapman, superclass
+10
+20
+50
+100
+200
+500
+Observations
+Chapman, rhythm
+CUNE
+theoretical rate
+JADE
+Figure 4: Stability to finite-sample estimation errors.
+Protocol.
+We use Tlab ∈{10, 20, 50, 100, 200} la-
+belled records per class, a disjoint validation set of
+the same size, and the complete held-out test split.
+All methods run on the same five folds and splits, and
+we report mean and standard deviations. Since task
+labels depend on temporal summaries, we adopt dif-
+ferent processing functions along the temporal axis.
+For MLP, PCA, FastICA and JADE, we preprocess
+the raw data by either concatenating the time axis or
+summarizing it to the log-variance and mean of each
+component, and report the best-performing one. For
+VNNs, we use as input features the covariance of raw
+inputs (i.e., each node has as feature the N-shaped
+vector containing its covariances). For CUNEs, we set
+Γ = Γcov (the setting of Corollary 1 in the Appendix).
+For all methods, the adopted preprocessing provides
+better results than no preprocessing, ensuring a fair
+comparison. For CUNE and VNNs, we compute co-
+variances and cumulants per-sample from the F time
+observations.
+For SISR, PCA, FastICA and JADE,
+we use an unlabeled pool, which provides better base-
+line performance ensuring a fairer comparison.
+We
+select hyperparameters via a grid search, providing all
+baselines with a maximum capacity larger than that
+of CUNEs. Thus, any performance gain is not due to
+increased capacity. Details on hyperparameters are in
+Appendix C.2. The same results of Figure 3 are re-
+ported in tabular format in Table 5 in the Appendix.
+Discussion.
+Figure 3 (Bottom) shows that CUNEs
+achieve the best or second-best performance across
+most datasets-label size configurations. The improved
+performance of CUNE w.r.t. each class of baselines
+justifies its design choices. Improvements w.r.t. MLP
+support the necessity of using statistical moments as
+inductive biases in label-scarce settings. Gains w.r.t.
+PCA, FastICA and JADE highlight the impact of pro-
+cessing moments end-to-end in a task-aware manner
+differently from two-stage pipelines.
+Improvements
+w.r.t.
+VNNs show that covariance alone is not suf-
+ficient to capture the data properties and cumulants
+carry relevant additional information. Finally, gains
+w.r.t. SISR show that training a neural network to
+solve the task directly performs better than explicitly
+computing supervised source representations, which
+requires optimizing complex multi-objective losses.
+5.3
+Stability
+We evaluate the practical impact of our stability anal-
+ysis by training CUNE with covariances and cumu-
+lants computed from all the 500 observations present
+in each recording. During test, we fix the trainable
+parameters, and re-compute the covariance and cumu-
+lant matrices from subsets of the 500 samples. This
+injects finite-sample errors in the covariance, in the
+contractions and, through Γcov, in the node features,
+which is the setting of Corollary 1 with B the number
+of retained observations. Compared to our theoretical
+assumptions, two main differences are present. First,
+the reference is the 500-observation estimate instead of
+the population quantity, and second, consecutive ECG
+samples are not independent. However, our theoreti-
+cal stability results hold for stationary temporal data
+by replacing T with the effective sample size (cf. Ap-
+pendix B.2). We report the effective sample sizes of
+the datasets in Appendix C.1. The comparison there-
+fore serves as a realistic evaluation of CUNE’s stability
+outside of the scope of our theoretical analysis. The
+synthetic experiment of Appendix D.2 tests the bound
+itself against population statistics.
+We compare with JADE, which also depends on the
+same moments.
+First, we compute the per-sample
+JADE projections on all the 500 samples, then we test
+re-computing these projections on a subset of samples,
+while aligning them to the original ones to avoid sign
+flips and different ordering.
+Figure 4 shows the relative perturbation of the
+CUNE’s embeddings ∥zL −ˆzL∥F /∥zL∥F and that of
+JADE projections.
+CUNE’s perturbation is consis-
+tent with the theoretical rate O(T −1/2) of Theorem 1,
+showing that our theoretical results provide useful in-
+dications on the model’s stability even when some as-
+
+
+Andrea Cavallo, Elvin Isufi
+sumptions are not met. Compared to JADE, CUNE’s
+perturbation remains smaller. We report the stability
+of predictions in Appendix D.2.
+6
+RELATED WORKS
+ICA. Linear ICA identifies latent sources by mod-
+eling non-Gaussianity via cumulants (Cardoso and
+Souloumiac, 1993) or other measures (Hyv¨arinen and
+Oja, 1997; Bell and Sejnowski, 1995).
+Kernel and
+neural feature maps extend it to non-linear mix-
+ings, either by imposing independence on learned fea-
+tures (Bach and Jordan, 2002; Brakel and Bengio,
+2017) or, given auxiliary variables, with identifiability
+guarantees (Hyv¨arinen and Pajunen, 1999; Hyvarinen
+and Morioka, 2016; Khemakhem et al., 2020). Task la-
+bels can also steer source estimation (Zou et al., 2022;
+Mehta et al., 2025). In all these methods, the network
+is a feature transform, and independence or decorrela-
+tion is the objective it is trained for or constrained by,
+with the sources as output. In CUNEs, instead, the
+statistical moments serve as inductive biases, and the
+only objective is the downstream task.
+Covariance-based neural networks. Neural-based
+processing of data statistics is at the basis of VNNs (Si-
+hag et al., 2022, 2026), which achieve superior down-
+stream performance, better stability than PCA and
+transferability across resolutions (Sihag et al., 2023).
+This has led to extensions of VNNs to a variety of set-
+tings (Sihag et al., 2025; Roy et al., 2026; Cavallo et al.,
+2024, 2026a,b). However, all these approaches are lim-
+ited to second-order moments and ignore higher-order
+dependencies.
+7
+CONCLUSION
+Limitations.
+CUNEs only process second- and
+fourth-order cumulants. Fourth-order cumulants are
+expensive to estimate,
+thus CUNEs,
+despite the
+favourable constants and label efficiency observed em-
+pirically, still demand more data than second-order
+methods.
+Reducing this cost (e.g., via shrinkage or
+robust estimators of the contractions) is a promising
+direction for future work.
+Moreover, CUNEs treat
+observations as exchangeable, thus ignoring temporal
+ordering. Temporal extensions accounting for lagged
+cumulants represent promising research directions. Fi-
+nally, our real-world evaluation relied on electrocardio-
+graphy alone. Extending CUNEs to moments beyond
+the fourth and evaluating them on other domains, such
+as neural recordings or audio, are natural next steps.
+Conclusion.
+We introduced CUNEs, graph-based
+neural networks using data cumulants as structural
+inductive bias.
+CUNEs perform graph convolutions
+on the graphs defined by the covariance and cumulant
+contractions of the data, and are trained end-to-end
+to solve a task.
+We connected CUNEs to algebraic
+ICA via spectral analysis, and we established their sta-
+bility to finite-sample estimation errors. Empirically,
+CUNEs demonstrated superior performance compared
+to existing algebraic and neural baselines on synthetic
+and real-world data.
+8
+ACKNOWLEDGEMENTS
+This work was supported in part by the TU Delft
+AI Labs programme, NWO OTP GraSPA proposal
+#19497, NWO VENI proposal 222.032, and by the
+SURE-AI Centre grant #357482, Research Council of
+Norway.
+9
+AI USE STATEMENT
+In this work, we used generative AI tools for support
+in generating synthetic datasets, developing concep-
+tual frameworks, assisting in the writing of proofs,
+providing feedback on research methodology or experi-
+ments, implementing methods, cleaning and reformat-
+ting datasets. We have not used generative AI tools to
+formulate mathematical claims, provide critical ingre-
+dients for proving mathematical claims, propose or re-
+fine hypothesis, assist with translation, support qual-
+itative and thematic data analysis, interpret results.
+Additionally, we used generative AI tools to create or
+modify scientific figures or images, create or edit soft-
+ware code, summarize or analyze existing literature,
+brainstorming, edit a research paper to improve read-
+ability, identify relevant literature. We have reviewed
+all AI-assisted work. We have checked, verified and
+tested LLM-assisted code for correctness. All LLM-
+assisted proofs were checked line by line by the au-
+thors. We take responsibility for the final content of
+this work, including text, claims, or artifacts produced
+with the aid of generative AI.
+REFERENCES
+Bach, F. R. and Jordan, M. I. (2002). Kernel inde-
+pendent component analysis.
+Journal of machine
+learning research, 3(Jul):1–48.
+Battaglia, P. W., Hamrick, J. B., Bapst, V., Sanchez-
+Gonzalez, A., Zambaldi, V., Malinowski, M., Tac-
+chetti, A., Raposo, D., Santoro, A., Faulkner,
+R., et al. (2018).
+Relational inductive biases,
+deep learning, and graph networks. arXiv preprint
+arXiv:1806.01261, 2(3):5.
+Bell,
+A. J. and Sejnowski,
+T. J. (1995).
+An
+
+
+Cumulant Neural Networks
+information-maximization approach to blind separa-
+tion and blind deconvolution. Neural computation,
+7(6):1129–1159.
+Bessadok, A., Mahjoub, M. A., and Rekik, I. (2022).
+Graph neural networks in network neuroscience.
+IEEE Trans. Pattern Analysis and Mach. Intell.,
+45(5):5833–5848.
+Brakel, P. and Bengio, Y. (2017). Learning indepen-
+dent features with adversarial nets for non-linear ica.
+arXiv preprint arXiv:1710.05050.
+Bronstein, M. M., Bruna, J., LeCun, Y., Szlam, A.,
+and Vandergheynst, P. (2017).
+Geometric deep
+learning: going beyond euclidean data. IEEE Signal
+Processing Magazine, 34(4):18–42.
+Cardoso, J.-F. (1989). Source separation using higher
+order moments.
+In International Conference on
+Acoustics, Speech, and Signal Processing,, pages
+2109–2112 vol.4.
+Cardoso, J.-F. and Souloumiac, A. (1993).
+Blind
+beamforming for non-gaussian signals. In IEE pro-
+ceedings F (radar and signal processing), volume
+140, pages 362–370. IET.
+Cavallo, A., Gao, Z., and Isufi, E. (2026a).
+Sparse
+covariance neural networks. IEEE Transactions on
+Signal Processing, 74:3077–3091.
+Cavallo, A., Rey, S., Marques, A. G., and Isufi, E.
+(2026b).
+Precision neural networks:
+Joint graph
+and relational learning. In ICASSP 2026-2026 IEEE
+International Conference on Acoustics, Speech and
+Signal Processing (ICASSP), pages 466–470. IEEE.
+Cavallo, A., Sabbaqi, M., and Isufi, E. (2024). Spa-
+tiotemporal covariance neural networks.
+In Joint
+European Conf. on Mach. Learn. and Knowledge
+Discovery in Databases, pages 18–34. Springer Na-
+ture Switzerland.
+De Lathauwer, L., De Moor, B., and Vandewalle, J.
+(2000). An introduction to independent component
+analysis. Journal of Chemometrics: A Journal of
+the Chemometrics Society, 14(3):123–149.
+Falco, N., Benediktsson, J. A., and Bruzzone, L.
+(2014).
+A study on the effectiveness of different
+independent component analysis algorithms for hy-
+perspectral image classification.
+IEEE Journal of
+Selected Topics in Applied Earth Observations and
+Remote Sensing, 7(6):2183–2199.
+Gama, F., Bruna, J., and Ribeiro, A. (2020a). Sta-
+bility properties of graph neural networks.
+IEEE
+Transactions on Signal Processing, 68:5680–5695.
+Gama, F., Isufi, E., Leus, G., and Ribeiro, A. (2020b).
+Graphs, convolutions, and neural networks: From
+graph filters to graph neural networks. IEEE Signal
+Processing Magazine, 37(6):128–138.
+Gao, Z. and Isufi, E. (2022). Learning stable graph
+neural networks via spectral regularization. In 2022
+56th Asilomar Conference on Signals, Systems, and
+Computers, pages 01–05. IEEE.
+Hindriks, R., Broeders, T. A., Schoonheim, M. M.,
+Douw, L., Santos, F., van Wieringen, W., and
+Tewarie, P. K. (2024). Higher-order functional con-
+nectivity analysis of resting-state functional mag-
+netic resonance imaging data using multivariate cu-
+mulants. Human brain mapping, 45(5):e26663.
+Huang, D.-S. and Zheng, C.-H. (2006).
+Indepen-
+dent component analysis-based penalized discrimi-
+nant method for tumor classification using gene ex-
+pression data. Bioinformatics, 22(15):1855–1862.
+Hyvarinen, A. and Morioka, H. (2016). Unsupervised
+feature extraction by time-contrastive learning and
+nonlinear ica. Advances in neural information pro-
+cessing systems, 29.
+Hyv¨arinen, A. and Oja, E. (1997).
+A fast fixed-
+point algorithm for independent component analy-
+sis. Neural computation, 9(7):1483–1492.
+Hyv¨arinen, A. and Oja, E. (2000). Independent com-
+ponent analysis: algorithms and applications. Neu-
+ral networks, 13(4-5):411–430.
+Hyv¨arinen, A. and Pajunen, P. (1999). Nonlinear inde-
+pendent component analysis: Existence and unique-
+ness results. Neural networks, 12(3):429–439.
+Isufi, E., Gama, F., Shuman, D. I., and Segarra, S.
+(2024). Graph filters for signal processing and ma-
+chine learning on graphs. IEEE Trans. Signal Pro-
+cess.
+Khemakhem, I., Kingma, D., Monti, R., and Hyvari-
+nen, A. (2020). Variational autoencoders and non-
+linear ica: A unifying framework. In International
+conference on artificial intelligence and statistics,
+pages 2207–2217. PMLR.
+Li, W., Bao, R., Harimoto, K., Chen, D., Xu, J.,
+and Su, Q. (2020).
+Modeling the stock relation
+with graph network for overnight stock movement
+prediction.
+In Bessiere, C., editor, Proceedings of
+the Twenty-Ninth International Joint Conference on
+Artificial Intelligence, IJCAI-20, pages 4541–4547.
+International Joint Conferences on Artificial Intelli-
+gence Organization. Special Track on AI in FinTech.
+Li, X., Zhou, Y., Dvornek, N., Zhang, M., Gao, S.,
+Zhuang, J., Scheinost, D., Staib, L., Ventola, P., and
+Duncan, J. (2021). Braingnn: Interpretable brain
+graph neural network for fmri analysis. Medical Im-
+age Analysis, 74:102233.
+Liao, T., Zhao, J., Liu, Y., Ivanov, K., Xiong, J.,
+and Yan, Y. (2022).
+Deep transfer learning with
+
+
+Andrea Cavallo, Elvin Isufi
+graph neural network for sensor-based human activ-
+ity recognition. In 2022 IEEE International Confer-
+ence on Bioinformatics and Biomedicine (BIBM),
+pages 2445–2452. IEEE.
+Mehta,
+R.,
+Otto,
+M.
+P.,
+Stanis,
+N.,
+Yazdan-
+Shahmorad, A., and Harchaoui, Z. (2025). Super-
+vised stochastic gradient algorithms for multi-trial
+source separation. arXiv preprint arXiv:2508.20618.
+Miettinen, J., Taskinen, S., Nordhausen, K., and Oja,
+H. (2015). Fourth moments and independent com-
+ponent analysis. Statistical Science, 30(3).
+Palomar, D. P. (2024). Portfolio optimization. MSc
+in
+Financial
+Mathematics,
+HKUST,[Online].
+Available:
+https://www.
+danielppalomar.
+com/mafs6010r—portfolio-optimization-with-r.
+html.
+Paszke, A., Gross, S., Massa, F., Lerer, A., Bradbury,
+J., Chanan, G., Killeen, T., Lin, Z., Gimelshein,
+N., Antiga, L., et al. (2019). Pytorch: An imper-
+ative style, high-performance deep learning library.
+Advances in neural information processing systems,
+32.
+Pedregosa, F., Varoquaux, G., Gramfort, A., Michel,
+V., Thirion, B., Grisel, O., Blondel, M., Pretten-
+hofer, P., Weiss, R., Dubourg, V., Vanderplas, J.,
+Passos, A., Cournapeau, D., Brucher, M., Perrot,
+M., and Duchesnay, E. (2011). Scikit-learn: Machine
+learning in Python. Journal of Machine Learning
+Research, 12:2825–2830.
+Pollard, T., Moody, B. E., Lehman, L.-w. H., Gow,
+B. J., Fernandes, C., Xie, C., Johnson, A., Mark,
+R. G., and Heldt, T. (2026). PhysioNet as a global
+platform for biomedical research.
+Nature Health,
+1(8):792–795.
+Roy, O., Moshfeghi, Y., and Smith, K. M. (2026).
+Covariance density neural networks. Trans. Mach.
+Learn. Res.
+Santoro, A., Battiston, F., Petri, G., and Amico, E.
+(2023).
+Higher-order organization of multivariate
+time series. Nature Physics, 19(2):221–229.
+Sihag, S., Cavallo, A., Isufi, E., Mateos, G., and
+Ribeiro, A. (2026). Learning with covariance ma-
+trices: Principal component analysis meets learning
+with graphs. arXiv preprint arXiv:2609.10490.
+Sihag, S., Mateos, G., McMillan, C., and Ribeiro, A.
+(2022).
+covariance neural networks.
+Advances in
+Neural Information Processing Systems, 35:17003–
+17016.
+Sihag, S., Mateos, G., McMillan, C. T., and Ribeiro,
+A. (2023). Transferablility of covariance neural net-
+works and application to interpretable brain age pre-
+diction using anatomical features.
+arXiv preprint
+arXiv:2305.01807.
+Sihag, S., Mateos, G., and Ribeiro, A. (2025). Disen-
+tangling neurodegeneration with brain age gap pre-
+diction models: A graph signal processing perspec-
+tive. IEEE Signal Processing Magazine, 42(4):58–
+77.
+Villa, A., Benediktsson, J. A., Chanussot, J., and Jut-
+ten, C. (2011). Hyperspectral image classification
+with independent component discriminant analysis.
+IEEE transactions on Geoscience and remote sens-
+ing, 49(12):4865–4876.
+Wagner, P., Strodthoff, N., Bousseljot, R.-D., Samek,
+W., and Schaeffter, T. (2022).
+PTB-XL, a large
+publicly available electrocardiography dataset. Phy-
+sioNet. Version 1.0.3.
+Yang, W., Lui, R. L., Gao, J.-H., Chan, T. F., Yau,
+S.-T., Sperling, R. A., and Huang, X. (2011). Inde-
+pendent component analysis-based classification of
+alzheimer’s disease mri data. Journal of Alzheimer’s
+disease, 24(4):775–783.
+Yu, S.-N. and Chou, K.-T. (2008). Integration of in-
+dependent component analysis and neural networks
+for ecg beat classification. Expert systems with ap-
+plications, 34(4):2841–2846.
+Zheng, J., Guo, H., and Chu, H. (2022). A large scale
+12-lead electrocardiogram database for arrhythmia
+study. PhysioNet. Version 1.0.0.
+Zou, Y., Zhao, X., Chu, Y., Xu, W., Han, J., and Li,
+W. (2022).
+A supervised independent component
+analysis algorithm for motion imagery-based brain
+computer interface.
+Biomedical Signal Processing
+and Control, 75:103576.
+CHECKLIST
+1. For all models and algorithms presented, check if
+you include:
+(a) A clear description of the mathematical set-
+ting, assumptions, algorithm, and/or model.
+[Yes, see Section 3 and Appendix A]
+(b) An analysis of the properties and complexity
+(time, space, sample size) of any algorithm.
+[Yes, see Appendix A.2]
+(c) (Optional) Anonymized source code, with
+specification of all dependencies, including
+external libraries.
+[Yes, as supplementary
+material]
+2. For any theoretical claim, check if you include:
+(a) Statements of the full set of assumptions of
+all theoretical results. [Yes, see Section 4.2]
+(b) Complete proofs of all theoretical results.
+[Yes, see Appendixes A.3 and B]
+
+
+Cumulant Neural Networks
+(c) Clear explanations of any assumptions. [Yes,
+see Section 4.2]
+3. For all figures and tables that present empirical
+results, check if you include:
+(a) The code, data, and instructions needed to
+reproduce the main experimental results (ei-
+ther in the supplemental material or as a
+URL). [Yes, see Section 5, Appendix C and
+code in supplementary materials.]
+(b) All the training details (e.g., data splits, hy-
+perparameters, how they were chosen). [Yes,
+see Appendix C and code in supplementary
+materials.]
+(c) A clear definition of the specific measure or
+statistics and error bars (e.g., with respect to
+the random seed after running experiments
+multiple times). [Yes, see Section 5]
+(d) A description of the computing infrastructure
+used. (e.g., type of GPUs, internal cluster, or
+cloud provider). [Yes, see Appendix C]
+4. If you are using existing assets (e.g., code, data,
+models) or curating/releasing new assets, check if
+you include:
+(a) Citations of the creator If your work uses ex-
+isting assets. [Yes, see Appendix C]
+(b) The license information of the assets, if ap-
+plicable. [Not Applicable]
+(c) New assets either in the supplemental mate-
+rial or as a URL, if applicable. [Not Applica-
+ble]
+(d) Information
+about
+consent
+from
+data
+providers/curators. [Not Applicable]
+(e) Discussion of sensible content if applicable,
+e.g., personally identifiable information or of-
+fensive content. [Not Applicable]
+5. If you used crowdsourcing or conducted research
+with human subjects, check if you include:
+(a) The full text of instructions given to partici-
+pants and screenshots. [Not Applicable]
+(b) Descriptions of potential participant risks,
+with links to Institutional Review Board
+(IRB) approvals if applicable.
+[Not Appli-
+cable]
+(c) The estimated hourly wage paid to partici-
+pants and the total amount spent on partic-
+ipant compensation. [Not Applicable]
+
+
+Cumulant Neural Networks: Supplementary Material
+A
+ADDITIONAL DETAILS ON CUNE
+We discuss the optimization of CUNEs, their computational complexity and we formalize their connection with
+FOBI/JADE ICA via spectral interpretation.
+A.1
+Optimization
+Let Φ(ZL) be the readout function parametrized by trainable parameters H that produces the predicted targets
+ˆY given the CUNE output ZL, and let W collect all learnable parameters in the CUNE, including the contraction
+directions {ar} when learned. Given a training set {Xtr, Ytr}, the parameters H, W are optimized end-to-end
+to minimize
+min
+H,W
+L(Φ(Ψ(C, M, Xtr, W)), Ytr),
+(9)
+where L is a task-specific penalty (e.g., MSE for regression tasks, negative log-likelihood for classification tasks).
+In practice, we minimize (9) using the Adam optimizer.
+A.2
+Computational Complexity
+Consider a CUNE with Lc covariance-stage layers, Lh higher-order-stage layers, Fℓ= F ∀ℓ, filter order Q in
+both stages, R contractions, and a record of B observations in RN from which ˆC and { ˆ
+Mr} are estimated. This
+is the setting of Γcov. For Γid the statistics are instead estimated once from a pool of T samples and shared by
+all records, so the terms below involving the statistics hold with B replaced by T and are amortized over the
+dataset, while the per-record terms are evaluated at B = 1.
+Statistics. The covariance ˆC costs O(BN 2). For one contraction, the weights wb = zT
+b Arzb cost O(BN) for
+the identity and for rank-one Ar, the weighted Gram matrix
+1
+B
+P
+b wbzbzT
+b costs O(BN 2), and the correction
+terms together with the joint spectral normalization cost O(N 3), which is dominated for B ≥N. The bank thus
+costs O(RBN 2) and never forms the N 4 cumulant tensor.
+Covariance stage. Each layer applies Q powers of ˆC to an N × F matrix and multiplies by an F × F weight
+matrix, for each of the B observations: O(QBNF(N +F)Lc). The channel average ¯zb that feeds the contractions
+costs O(BNF).
+Interface. Γid does not require any operation. Γcov forms F covariances from B observations, so the cost is
+O(BFN 2).
+Higher-order stage. With Γid the stage processes one N × F matrix per observation and per branch, i.e.,
+O(QRNF(N+F)Lh) per record. With Γcov it processes a single N×NF matrix per branch, so the first layer costs
+O(QR(N 3F +N 2F 2)), namely N 3F for ˆ
+Mq
+rZ and N 2F 2 for ZW, and each subsequent layer O(QRNF(N +F)).
+Total. Per record,
+Γid : O
+ QNF(N + F)(Lc + RLh)
+
+plus O
+ TN 2R + QTNF(N + F)Lc
+
+once for the pool,
+Γcov : O
+ BN 2(R + F) + QBNF(N + F)Lc + QR [N 3F + N 2F 2 + LhNF(N + F)]
+
+.
+Discussion. Γid and Γcov share the cost of the statistics and of the covariance stage, both linear in the number of
+observations and quadratic in N, and they differ in the higher-order stage. With Γid it is run once per observation
+and its cost is linear in the number of samples, whereas with Γcov it is run once per record on N-dimensional node
+
+
+Cumulant Neural Networks
+features, so its cost is independent of B but cubic in N. Whenever B ≥max(N, F), as in all our experiments,
+the cubic terms (O(N 3) corrections, O(N 3F) first higher-order layer) are dominated by the O(BN2) statistics,
+and both variants cost O(N 2B) up to constants in Q, F, R, Lc, Lh. Since R does not depend on N (R = 1 for
+the identity bank and a fixed constant for the learned one), CUNEs scale as O(N 2) in the data dimension for
+B ≥N, the same as VNNs, whose GSO costs O(BN 2) and whose layers cost O(QBNF(N + F)).
+Comparison with FOBI and JADE. FOBI computes a single N ×N matrix from B observations in O(BN2)
+and eigendecomposes it in O(N 3), for a total of O(BN 2 + N 3). CUNE-identity has the same cost for its GSO
+and replaces the eigendecomposition with polynomial filtering. JADE computes O(N 2) matrices of size N × N
+in O(BN 4) and jointly diagonalizes them in O(N 3) per matrix, for a total of O(BN 4 + N 5). CUNE-learned
+costs O(RBN 2), i.e., lower by a factor N 2 in the data-dependent term. These figures count one forward pass,
+considering the setting in which a pre-trained CUNE is applied to a new dataset, on which ICA methods require
+recomputing the sources.
+A.3
+Formal Connection Between CUFs and FOBI/JADE
+We provide a theorem showing that the FOBI and JADE transformations are within the space of functions that
+can be learned by CUFs’ frequency response.
+Theorem 2 Consider a CUF as defined in Section 3, with both stages of polynomial order Q ≥N −1 and
+with shift operators computed from the population statistics C and Qz(·), and observations following the ICA
+model x = Bs with B invertible and s independent, unit-variance sources with excess kurtoses κ1, . . . , κN. Let
+S ⊆{1, . . . , N} be any subset of sources and V = C−1/2B.
+Identity. If the kurtoses are pairwise distinct (the identifiability condition of FOBI), then there exist coefficients
+{θq, ϕq}q such that the CUF with A1 = I implements the source selection of FOBI, x 7→V diag(1S) V⊤C−1/2x.
+Learned. If at most one κm is zero (the identifiability condition of JADE), then there exist a direction a ∈RN
+and coefficients {θq, ϕq}q such that the CUF with R = 1 and A1 = aa⊤implements the same source selection.
+Proof. Whitening. Write C = UΛUT with eigenvalues λ1, . . . , λN > 0 (positive since B is invertible). The
+function λ 7→λ−1/2 takes at most N distinct values on {λi}, so by Lagrange interpolation there is a polynomial
+θ of degree at most N −1 with θ(λi) = λ−1/2
+i
+for all i (repeated eigenvalues receive the same value and impose
+no additional constraint). With these coefficients the covariance stage outputs z = Uθ(Λ)UTx = C−1/2x, which
+is whitened, and under the model z = Vs with V = C−1/2B orthogonal.
+Spectrum of the contractions.
+For whitened z = Vs, R = I and (2) reads Qz(A) = E[(zTAz)zzT] −
+I tr(A) −A −AT. Substituting z = Vs and ˜A = VTAV gives Qz(A) = V Qs( ˜A) VT, and for independent unit-
+variance sources [Qs( ˜A)]ij = P
+k,l cum(si, sj, sk, sl) ˜Akl = κi ˜Aiiδij, because the fourth-order cross-cumulants of
+independent variables vanish unless all indices coincide. Since ˜Aii = vT
+i Avi, this is (7).
+Source selection. Let µm = κmvT
+mAvm be the eigenvalue of source m (for R = 1). If the µm are pairwise
+distinct, Lagrange interpolation gives a polynomial ϕ of degree at most N −1 with ϕ(µm) = 1[m ∈S], and by the
+spectral analysis ϕ(Qz(A))z = V diag(1S)VTz = V diag(1S)VTC−1/2x, which is the claim. Joint normalization
+multiplies all µm by the same nonzero constant and preserves distinctness. It remains to verify distinctness in
+the two cases.
+(i) For A = I, vT
+mAvm = 1 and µm = κm, which are pairwise distinct by assumption.
+(ii) For A = aaT, µm = κm(vT
+ma)2. Write a = P
+m cmvm, so that µm = κmc2
+m. Since at most one κm vanishes,
+there exists a a such that the µm are pairwise distinct. For example, choose c2
+m = tm/|κm| for κm̸ = 0, with
+t1, . . . , tN distinct positive numbers, and cm = 1 for the (at most one) m with κm = 0. Then µm = sign(κm) tm
+are pairwise distinct, and the interpolation argument of (i) applies. Normalizing a to unit norm rescales all µm
+by the same positive constant and preserves distinctness.
+■
+Theorem 2 shows that the source selections implemented by FOBI and JADE are within the space of learnable
+functions of the CUF via polynomial interpolation.
+This makes CUNEs grounded in the ICA mechanism,
+supporting their formulation, and extends an analogous result connecting VNNs and PCA in (Sihag et al., 2022,
+
+
+Andrea Cavallo, Elvin Isufi
+Theorem 1). However, we highlight that ICA and CUNEs are defined with fundamentally different objectives.
+ICA aims to retrieve the latent sources underlying observations, ignoring label information. CUNEs, instead,
+solve a downstream task directly, leveraging cumulant information in an ICA-inspired manner, but without
+explicitly computing the sources. Note that Theorem 2 is stated for population statistics. In practice, the CUF
+is evaluated with ˆC and ˆQz, and its output with the same coefficients differs from the population one by the
+perturbation bounded by Theorem 3.
+B
+EXTENDED STABILITY ANALYSIS AND PROOFS
+We provide extended results on the stability of CUFs and CUNEs to finite-sample estimation errors, along with
+their proofs.
+B.1
+Notation
+Let x1, . . . , xT be i.i.d. copies of x. Population quantities carry no hat: C = E[xx⊤], and the contraction
+operator of x is Qx(B) = E[(x⊤Bx)xx⊤] −C tr(BC) −CBC −CB⊤C. Sample quantities carry a hat and are
+obtained by replacing every expectation by a sample average: ˆC = 1
+T
+P
+t xtx⊤
+t and
+ˆQx(B) = 1
+T
+T
+X
+t=1
+(x⊤
+t Bxt)xtx⊤
+t −ˆC tr(BˆC) −ˆCBˆC −ˆCB⊤ˆC.
+(10)
+For the CUF, H = ¯ψ(C) and ˆH = ¯ψ(ˆC) denote the population and sample covariance filters, z = Hx, ˆz = ˆHx.
+The unnormalized contractions are ¯
+Mr = Qz(Ar) (population, computed on z = Hx) and ˜
+Mr = ˆQˆz(Ar)
+(sample, computed on ˆzt = ˆHxt), and the normalized ones are Mr = ¯
+Mr/m and ˆ
+Mr = ˜
+Mr/ ˆm, with m =
+maxr ∥¯
+Mr∥2 and ˆm = maxr ∥˜
+Mr∥2. We use OP (·) for stochastic boundedness and, as is standard in first-order
+perturbation analysis, we keep only terms of order T −1/2: products of two sample errors are OP (T −1) and are
+dropped. For bounded moments, we write m4 = E[∥x∥4
+2] and, since E[∥x∥2
+2] = tr(C), we define the dimensionless
+moment ratios c4 = m4/tr(C)2 and c8 = m8/tr(C)4, which satisfy 1 ≤c4 ≤√c8 by Jensen’s and Cauchy–
+Schwarz’s inequalities. Constants depending only on the moment ratios c4, c8 of Assumption 1 are absorbed into
+OP (·).
+B.2
+Auxiliary Results
+All finite-sample statements below are obtained through the following fact, which we use repeatedly. If ˆX =
+1
+T
+PT
+t=1 Xt is a sample mean of i.i.d. random matrices with EXt = X and E∥Xt∥2
+F < ∞, then
+E∥ˆX −X∥2
+F =
+X
+i,j
+Var
+ [ ˆX]ij
+
+= 1
+T
+X
+i,j
+Var
+ [Xt]ij
+
+≤E∥Xt∥2
+F
+T
+,
+(11)
+and therefore, by Markov’s inequality, ∥ˆX −X∥F ≤OP
+ p
+E∥Xt∥2
+F /T
+
+.
+This requires only a finite second
+moment of the summands, which holds under Assumption 1.
+Dependent observations. Independence enters the analysis only through (11). Let instead {Xt} be sta-
+tionary with EXt = X, E∥Xt∥2
+F < ∞, and autocovariances cij(k) = Cov([Xt]ij, [Xt+k]ij). Then Var([ ˆX]ij) =
+1
+T
+P
+|k|<T (1 −|k|
+T ) cij(k) ≤1
+T
+P
+k∈Z |cij(k)|, and summing over (i, j),
+E∥ˆX −X∥2
+F ≤E∥Xt −X∥2
+F
+Teff
+,
+Teff := T
+P
+ij cij(0)
+P
+ij
+P
+k |cij(k)| ≤T,
+(12)
+so (11) holds with T replaced by the effective sample size Teff. If every entry has autocorrelation ρ|k|, Teff =
+T (1 −ρ)/(1 + ρ). Thus, every statement in this appendix, and hence Theorems 1, 3 and Corollary 1, holds for
+dependent observations with T (or B) replaced by Teff.
+Next, we provide two lemmas that are instrumental for the subsequent proofs.
+
+
+Cumulant Neural Networks
+Lemma 1 (Lipschitz functional calculus in Frobenius norm) Let S, ˆS ∈RN×N be symmetric and let h
+be P-Lipschitz on an interval containing the spectra of both. Then
+∥h(ˆS) −h(S)∥F ≤P ∥ˆS −S∥F ,
+hence
+∥h(ˆS) −h(S)∥2 ≤P
+√
+N ∥ˆS −S∥2.
+(13)
+If moreover S and ˆS commute (in particular, if ˆS = c S for a scalar c), then ∥h(ˆS) −h(S)∥2 ≤P ∥ˆS −S∥2.
+Proof .
+Write S = P
+i λiuiu⊤
+i
+and ˆS = P
+j ˆλjˆujˆu⊤
+j . Since {ui} and {ˆuj} are orthonormal bases, ∥X∥2
+F =
+P
+i,j(u⊤
+i Xˆuj)2 for any X. Now u⊤
+i (h(S) −h(ˆS))ˆuj = (h(λi) −h(ˆλj)) u⊤
+i ˆuj and u⊤
+i (S −ˆS)ˆuj = (λi −ˆλj) u⊤
+i ˆuj.
+Therefore
+∥h(S) −h(ˆS)∥2
+F =
+X
+i,j
+ h(λi) −h(ˆλj)
+2(u⊤
+i ˆuj)2 ≤P 2 X
+i,j
+(λi −ˆλj)2(u⊤
+i ˆuj)2 = P 2∥S −ˆS∥2
+F .
+(14)
+The second claim follows from ∥X∥2 ≤∥X∥F ≤
+√
+N∥X∥2. If S and ˆS commute they share an eigenbasis, ˆuj = uj,
+so h(ˆS)−h(S) = P
+i(h(ˆλi)−h(λi))uiu⊤
+i has spectral norm maxi |h(ˆλi)−h(λi)| ≤P maxi |ˆλi −λi| = P∥ˆS−S∥2.
+■
+Lemma 2 (Composition of the covariance stage) Under Assumption 2, each of the F output channels of
+the covariance stage is a covariance filter x 7→ψg(ˆC)x, g = 1, . . . , F, and so is their average ¯ψ =
+1
+F
+P
+g ψg.
+Their frequency responses are bounded by ¯BC = F Lc−1BLc
+C
+and are ¯PC = LcF Lc−1BLc−1
+C
+PC-Lipschitz on IC.
+In particular, ∥ψg(S)∥2 ≤¯BC for every symmetric S with spectrum in IC, e.g., S ∈{C, ˆC}.
+Proof .
+Write layer ℓof the covariance stage channel-wise as zg
+ℓ= P
+f Hgf
+ℓ(ˆC) zf
+ℓ−1, where Hgf
+ℓ(ˆC) =
+P
+q[Wℓ,q]fg ˆCq is a covariance filter with frequency response θgf
+ℓ.
+Since the stage has no nonlinearity and
+all filters are polynomials in the same matrix ˆC, and hence commute, composing the Lc layers from the single
+input channel x gives
+ψg(ˆC) =
+F
+X
+f1,...,fLc−1=1
+HgfLc−1
+Lc
+(ˆC) · · · Hf2f1
+2
+(ˆC) Hf1
+1 (ˆC),
+(15)
+a sum over F Lc−1 channel paths of products of Lc filters. Its frequency response is the corresponding sum of
+products, ¯θg(λ) = P
+paths
+QLc
+ℓ=1 θ(·)
+ℓ(λ). Each product is bounded by BLc
+C
+on IC, giving |¯θg(λ)| ≤F Lc−1BLc
+C =
+¯BC; since ψg(S) has eigenvalues ¯θg(λi(S)), this is also its spectral norm bound. For the Lipschitz constant, a
+product of Lc functions bounded by BC and PC-Lipschitz on IC satisfies, by the telescoping identity Q
+ℓaℓ−
+Q
+ℓbℓ= P
+ℓ
+  Q
+ℓ′<ℓaℓ′
+(aℓ−bℓ)
+  Q
+ℓ′>ℓbℓ′
+,
+
+Lc
+Y
+ℓ=1
+θℓ(λ) −
+Lc
+Y
+ℓ=1
+θℓ(λ′)
+ ≤
+Lc
+X
+ℓ=1
+BLc−1
+C
+|θℓ(λ) −θℓ(λ′)| ≤LcBLc−1
+C
+PC |λ −λ′|,
+(16)
+and summing over the F Lc−1 paths gives ¯PC. The average ¯ψ has frequency response
+1
+F
+P
+g ¯θg, an average of
+functions with the same bounds, so it inherits both constants.
+■
+Lemma 3 (Sample covariance) Under Assumption 1,
+∥ˆC −C∥F ≤OP
+rm4
+T
+
+≤OP
+√c4 ∥C∥2
+N
+√
+T
+
+.
+(17)
+Proof. ˆC is the sample mean of the i.i.d. matrices xtx⊤
+t , with E[xtx⊤
+t ] = C and ∥xtx⊤
+t ∥2
+F = ∥xt∥4
+2. Applying (11)
+gives E∥ˆC −C∥2
+F ≤E∥x∥4
+2/T = m4/T, and Markov’s inequality gives the first bound. For the second, m4 =
+c4 tr(C)2 ≤c4N 2∥C∥2
+2, since the trace of a positive semidefinite matrix is at most N times its largest eigenvalue.
+■
+Lemma 4 (Algebraic properties of the contraction) Let B, H ∈RN×N with B symmetric.
+
+
+Andrea Cavallo, Elvin Isufi
+(a) Filtering. QHx(B) = H Qx(H⊤BH) H⊤, and the same identity holds for the sample operator ˆQ.
+(b) Norm. ∥Qx(B)∥F ≤τ ∥B∥F , where τ = ∥Tx∥F .
+(c) Filters of jointly normalized banks. Let ¯
+M1, . . . , ¯
+MR and ˜
+M1, . . . , ˜
+MR be two banks of symmetric matrices
+with m = maxr ∥¯
+Mr∥2 ≥γ, ˆm = maxr ∥˜
+Mr∥2, and ∆= maxr ∥˜
+Mr −¯
+Mr∥F ≤γ/2. Let h be P-Lipschitz
+on [−2, 2]. Then for every r,
+h
+ ˜
+Mr
+ˆm
+
+−h
+ ¯
+Mr
+m
+
+2 ≤4P∆
+γ
+.
+(18)
+Proof
+.
+(a)
+Let
+z
+=
+Hx.
+Cumulants
+are
+multilinear,
+so
+cum(zi, zj, zk, zl)
+=
+P
+abcd HiaHjbHkcHld cum(xa, xb, xc, xd). Contracting with B,
+[Qz(B)]ij =
+X
+ab
+HiaHjb
+X
+cd
+cum(xa, xb, xc, xd)
+ X
+kl
+HkcBklHld
+
+=
+
+H Qx(H⊤BH) H⊤
+ij.
+(19)
+The sample operator is the same polynomial in sample moments, which are multilinear in the same way, so
+the identity holds verbatim. (b) [Qx(B)]ij = P
+kl[Tx]ijklBkl is an inner product between the slice [Tx]ij·· and
+B; by Cauchy–Schwarz and summing over (i, j), ∥Qx(B)∥2
+F ≤P
+ij ∥[Tx]ij··∥2
+F ∥B∥2
+F = τ 2∥B∥2
+F . (c) By the
+reverse triangle inequality and ∥· ∥2 ≤∥· ∥F , | ˆm −m| ≤maxr ∥˜
+Mr −¯
+Mr∥2 ≤∆, so ˆm ≥m −∆≥γ/2.
+All three matrices ˜
+Mr/ ˆm, ¯
+Mr/m and ¯
+Mr/ ˆm have spectral norm at most 2 (the first two at most 1, and
+∥¯
+Mr∥2/ ˆm ≤m/ ˆm ≤1+∆/ ˆm ≤2), so their spectra lie in [−2, 2] where h is P-Lipschitz. Adding and subtracting
+h( ¯
+Mr/ ˆm),
+h
+ ˜
+Mr
+ˆm
+
+−h
+ ¯
+Mr
+m
+
+2 ≤
+h
+ ˜
+Mr
+ˆm
+
+−h
+ ¯
+Mr
+ˆm
+
+2 +
+h
+ ¯
+Mr
+ˆm
+
+−h
+ ¯
+Mr
+m
+
+2.
+(20)
+The first term compares two matrices that differ by the estimation error: by Lemma 1 in Frobenius norm it
+is at most P∥˜
+Mr −¯
+Mr∥F / ˆm ≤2P∆/γ. The second term compares two multiples of the same matrix, which
+commute, so by the last claim of Lemma 1 it is at most P∥¯
+Mr∥2 |1/ ˆm −1/m| = P (∥¯
+Mr∥2/m) |m −ˆm|/ ˆm ≤
+P∆/ ˆm ≤2P∆/γ. Summing gives the claim.
+■
+Lemma 5 (Finite-sample error of a contraction) Let B ∈RN×N be a fixed symmetric matrix.
+Under
+Assumption 1,
+∥ˆQx(B) −Qx(B)∥F ≤OP
+√c8 ∥B∥2 ∥C∥2
+2
+N 2
+√
+T
+
+.
+(21)
+Proof. Split (10) into the fourth-moment term and the correction terms,
+ˆQx(B) −Qx(B) =
+  ˆKB −KB
+
+|
+{z
+}
+(I)
+−
+ ˆC tr(BˆC) −C tr(BC)
+
+|
+{z
+}
+(II)
+−2
+ ˆCBˆC −CBC
+
+|
+{z
+}
+(III)
+,
+(22)
+where KB = E[(x⊤Bx)xx⊤] and ˆKB = 1
+T
+P
+t(x⊤
+t Bxt)xtx⊤
+t .
+Term (I). ˆKB is the sample mean of the i.i.d. matrices Wt = (x⊤
+t Bxt)xtx⊤
+t , with EWt = KB. Since ∥xtx⊤
+t ∥F =
+∥xt∥2
+2 and |x⊤
+t Bxt| ≤∥B∥2∥xt∥2
+2,
+∥Wt∥2
+F = (x⊤
+t Bxt)2 ∥xt∥4
+2 ≤∥B∥2
+2 ∥xt∥8
+2,
+so
+E∥Wt∥2
+F ≤∥B∥2
+2 m8.
+(23)
+Applying (11) and Markov’s inequality,
+∥ˆKB −KB∥F ≤OP
+
+∥B∥2
+rm8
+T
+
+= OP
+√c8 ∥B∥2 tr(C)2
+1
+√
+T
+
+≤OP
+√c8 ∥B∥2 ∥C∥2
+2
+N 2
+√
+T
+
+,
+(24)
+where we used m8 = c8 tr(C)4 and tr(C) ≤N∥C∥2.
+Term (II). Adding and subtracting C tr(BˆC),
+∥(II)∥F ≤∥ˆC −C∥F |tr(BˆC)| + ∥C∥F |tr(B(ˆC −C))|.
+(25)
+
+
+Cumulant Neural Networks
+By the Cauchy–Schwarz inequality for the trace inner product,
+|tr(B(ˆC −C))| ≤∥B∥F ∥ˆC −C∥F ≤
+√
+N∥B∥2∥ˆC −C∥F ,
+(26)
+and ∥C∥F ≤
+√
+N∥C∥2. Next, we have
+tr(BˆC) ≤∥B∥2 tr(ˆC) ≤N∥B∥2∥ˆC∥2
+(27)
+≤N∥B∥2(∥C∥2 + ∥ˆC −C∥2),
+(28)
+where we used tr(BˆC) ≤∥B∥2 tr(ˆC) for a positive semidefinite ˆC, we added and subtracted C and used triangle
+inequality. Plugging (26) and (28) into (25) yields
+∥(II)∥F ≤2N∥B∥2∥C∥2∥ˆC −C∥F + O(∥ˆC −C∥2
+F ).
+(29)
+Term (III). Rearranging the term, and adding and subtracting C, gives
+ˆCBˆC −CBC = (ˆC −C)BˆC + CB(ˆC −C) = (ˆC −C)B(C −C + ˆC) + CB(ˆC −C).
+(30)
+Computing the Frobenius norm, using the triangle inequality and ∥XY∥F ≤∥X∥F ∥Y∥2, yields
+∥(III)∥F ≤∥ˆC −C∥F ∥B∥2∥C∥2 + ∥C∥2∥B∥2∥ˆC −C∥F + ∥B∥2∥ˆC −C∥2
+F
+(31)
+≤2∥B∥2∥C∥2∥ˆC −C∥F + O(∥ˆC −C∥2
+F ).
+(32)
+Substituting Lemma 3 into (II) gives OP (2√c4 ∥B∥2∥C∥2
+2N 2/
+√
+T), the same order as (I), while (III) is smaller
+by a factor N. Summing the three terms and using √c4 ≤√c8 proves the claim.
+■
+B.3
+Perturbation of the Higher-Order Shift Operators
+The following proposition bounds the error of the sample contractions computed on the output of the sample
+covariance filter, and is the core of both stability theorems.
+Proposition 1 Under Assumptions 1–3, let ∆H = ∥ˆH −H∥2. For every r,
+∥˜
+Mr −¯
+Mr∥F ≤¯B2
+C ∥ˆQx( ¯Ar) −Qx( ¯Ar)∥F + 4 ¯B3
+C τ ∥Ar∥F ∆H + OP
+ 1
+T
+
+,
+¯Ar = H⊤ArH,
+(33)
+and consequently, with ∆M = maxr ∥˜
+Mr −¯
+Mr∥F ,
+∆M ≤OP
+
+∥C∥2
+N 2
+√
+T
+
+¯B4
+C∥C∥2 α2 + 4 ¯B3
+C ¯PC τ αF
+N
+
+,
+∥Hr( ˆ
+Mr) −Hr(Mr)∥2 ≤4PH
+γ
+∆M.
+(34)
+Proof. By Lemma 4(a), applied to the sample operator with ˆH and to the population operator with H,
+˜
+Mr = ˆH ˆQx( ˆAr) ˆH⊤,
+¯
+Mr = H Qx( ¯Ar) H⊤,
+ˆAr = ˆH⊤Ar ˆH,
+¯Ar = H⊤ArH.
+(35)
+Since ˆQx and Qx are linear in their argument, we can rearrange the error as
+˜
+Mr −¯
+Mr = ˆH
+  ˆQx −Qx
+
+( ¯Ar) ˆH⊤
+|
+{z
+}
+E1 (estimation)
++ ˆH Qx( ˆAr −¯Ar) ˆH⊤
+|
+{z
+}
+E2 (filter error inside)
++ ˆH Qx( ¯Ar) ˆH⊤−H Qx( ¯Ar) H⊤
+|
+{z
+}
+E3 (filter error outside)
++ ˆH
+  ˆQx −Qx
+
+( ˆAr −¯Ar) ˆH⊤
+|
+{z
+}
+E4 (cross term)
+.
+(36)
+The point of the split is that E1 has a deterministic argument ¯Ar, so Lemma 5 applies to it, while the sample-
+dependent argument ˆAr appears only inside the population operator (E2) or multiplied by a second sample error
+(E4).
+
+
+Andrea Cavallo, Elvin Isufi
+Before bounding each term, we derive two additional bounds. From ∥ˆH∥2 ≤∥H∥2 + ∆H ≤¯BC + ∆H we get
+∥ˆH∥2
+2 ≤¯B2
+C + O(∆H).
+(37)
+Moreover, we have
+∥ˆAr −¯Ar∥F = ∥( ˆH −H)⊤Ar ˆH + H⊤Ar( ˆH −H)∥F
+(38)
+≤∆H ∥Ar∥F (∥ˆH∥2 + ∥H∥2)
+(39)
+≤∆H ∥Ar∥F (2∥H∥2 + ∥ˆH −H∥2)
+(40)
+≤2 ¯BC ∥Ar∥F ∆H + O(∆2
+H),
+(41)
+where we used ∥XY∥F ≤∥X∥2∥Y∥F , triangle inequality and we added and subtracted H.
+Now, we proceed to bound the 4 terms in (36), all in Frobenius norm, using ∥XYZ∥F ≤∥X∥2∥Y∥F ∥Z∥2.
+E1. We have
+∥E1∥F ≤∥ˆH∥2
+2 ∥( ˆQx −Qx)( ¯Ar)∥F ≤¯B2
+C ∥( ˆQx −Qx)( ¯Ar)∥F + OP
+ 1
+T
+
+,
+(42)
+which follows from (37) and the fact that both ∆H and the estimation error are OP (T −1/2).
+E2. By Lemma 4(b) and (41),
+∥E2∥F ≤∥ˆH∥2
+2 τ ∥ˆAr −¯Ar∥F ≤2 ¯B3
+C τ ∥Ar∥F ∆H + O(∆2
+H).
+(43)
+E3. Writing E3 = ( ˆH −H)Qx( ¯Ar) ˆH⊤+ HQx( ¯Ar)( ˆH −H)⊤and using ∥Qx( ¯Ar)∥F ≤τ∥¯Ar∥F ≤τ ¯B2
+C∥Ar∥F ,
+we get
+∥E3∥F ≤2 ¯B3
+C τ ∥Ar∥F ∆H + O(∆2
+H).
+(44)
+E4.
+Every entry of the tensor ˆTx −Tx is a polynomial in sample means of moments of order at most four
+of x minus its population value.
+These sample means have finite variance under Assumption 1, hence are
+OP (T −1/2) by (11), and so is every entry of the tensor difference. Since the tensor has finitely many (N4) entries,
+∥ˆTx−Tx∥F = OP (T −1/2). By the argument of Lemma 4(b), ∥( ˆQx−Qx)( ˆAr−¯Ar)∥F ≤∥ˆTx−Tx∥F ∥ˆAr−¯Ar∥F =
+OP (T −1/2)∥ˆAr −¯Ar∥F . Combined with (41), where ∆H = OP (T −1/2), yields
+∥E4∥F = OP (T −1/2) · OP (T −1/2) = OP (T −1),
+(45)
+which is negligible compared to the OP (T −1/2) terms.
+Replacing (42),(43),(44),(45) in (36) gives (33).
+Finally, we compute the convergence rates. By Lemma 1 (the frequency response of ¯ψ is ¯PC-Lipschitz on IC by
+Lemma 2) and Lemma 3,
+∆H = ∥¯ψ(ˆC) −¯ψ(C)∥2 ≤∥¯ψ(ˆC) −¯ψ(C)∥F ≤¯PC ∥ˆC −C∥F ≤OP
+
+¯PC ∥C∥2
+N
+√
+T
+
+,
+(46)
+and by Lemma 5 with ∥¯Ar∥2 ≤¯B2
+C∥Ar∥2 ≤¯B2
+Cα2,
+∥( ˆQx −Qx)( ¯Ar)∥F ≤OP
+
+¯B2
+C α2 ∥C∥2
+2
+N 2
+√
+T
+
+.
+(47)
+Substituting both into (33), taking the maximum over r and factoring ∥C∥2N 2/
+√
+T gives the bound on ∆M
+in (34). Finally, for T large enough that ∆M ≤γ/2, Lemma 4(c) applied to the frequency response ϕr of Hr,
+which is PH-Lipschitz on [−2, 2] by Assumption 2, gives ∥Hr( ˆ
+Mr) −Hr(Mr)∥2 ≤4PH∆M/γ, the last claim. ■
+
+
+Cumulant Neural Networks
+B.4
+Filter Stability
+We provide a bound for the stability of a CUF, which we then extend to the complete CUNE.
+Theorem 3 (Finite-Sample Stability of CUF) Let x ∈RN be zero-mean with covariance C, and let y =
+P
+r ξrHr(Mr)z and ˆy = P
+r ξrHr( ˆ
+Mr)ˆz be the outputs of a CUF computed with the population and the sample
+statistics from T samples, respectively, with ξ in the simplex. Under Assumptions 1–3,
+∥ˆy −y∥2 ≤OP
+
+∥C∥2
+N
+√
+T
+PH ¯B4
+C N
+γ
+
+¯BC∥C∥2 α2 +
+¯PC τ αF
+N
+
++ BH ¯PC
+
+∥x∥2
+
+,
+(48)
+where ¯BC, ¯PC are the end-to-end constants of the covariance stage (Lemma 2), and BH the bound of Assumption
+2. In particular, for the identity variant and for the learned variant with unit directions, the inner parenthesis
+reduces to ¯BC∥C∥2 + ¯PCτ/
+√
+N and ¯BC∥C∥2 + ¯PCτ/N, respectively.
+Proof. Since weights ξr are normalized such that P
+r ξr = 1, we have that
+∥ˆy −y∥2 ≤
+X
+r
+ξr ∥Hr( ˆ
+Mr)ˆz −Hr(Mr)z∥2 ≤max
+r
+∥Hr( ˆ
+Mr)ˆz −Hr(Mr)z∥2.
+(49)
+That is, bounding the output corresponds to bounding a single branch. Adding and subtracting Hr(Mr)ˆz,
+∥Hr( ˆ
+Mr)ˆz −Hr(Mr)z∥2 ≤∥Hr( ˆ
+Mr) −Hr(Mr)∥2 ∥ˆz∥2
+|
+{z
+}
+(a) higher-order operator error
++ ∥Hr(Mr)∥2 ∥ˆz −z∥2
+|
+{z
+}
+(b) covariance stage error
+.
+(50)
+Term (b). ∥Hr(Mr)∥2 ≤BH and ∥ˆz −z∥2 = ∥( ˆH −H)x∥2 ≤∆H∥x∥2, so by (46)
+(b) ≤OP
+
+BH ¯PC∥C∥2
+N
+√
+T
+∥x∥2
+
+.
+(51)
+Term (a). By the last claim of Proposition 1,
+∥Hr( ˆ
+Mr) −Hr(Mr)∥2 ≤4PH
+γ
+∆M,
+(52)
+and ∥ˆz∥2 ≤∥ˆH∥2∥x∥2 ≤( ¯BC + ∆H)∥x∥2. Keeping the leading order and inserting (34),
+(a) ≤4PH ¯BC
+γ
+∆M ∥x∥2 ≤OP
+PH ¯B4
+C ∥C∥2 N 2
+γ
+√
+T
+
+¯BC∥C∥2 α2 + 4 ¯PC τ αF
+N
+
+∥x∥2
+
+.
+(53)
+Summing and absorbing the constant 4 into OP (·) gives (48). The two special cases follow from (α2, αF ) =
+(1,
+√
+N) for A = I and (1, 1) for A = aa⊤with ∥a∥2 = 1.
+■
+B.5
+Proof of Theorem 1
+We first state Theorem 1 in a more general form, then provide its proof.
+Theorem 4 (Stability of CUNE) Consider a CUNE whose covariance stage has F output channels, whose
+higher-order stage has Lh layers of F-channel filterbanks over R branches with a non-expansive pointwise non-
+linearity ρ, and whose branches are mixed by a convex combination ξ. Let zL and ˆzL be its outputs computed
+with the population and the sample statistics, respectively. Under Assumptions 1–3,
+∥ˆzL −zL∥2 ≤OP
+ 
+F LhBLh−1
+H
+∥C∥2
+N
+√
+T
+LhPH ¯B4
+CN
+γ
+
+¯BC∥C∥2 α2 +
+¯PCταF
+N
+
++ BH ¯PC
+
+∥x∥2
+!
+.
+(54)
+Theorem 1 follows by setting BC ≤1 and BH ≤1 in Assumption 2, so that ¯BC ≤F Lc−1 and ¯PC ≤LcF Lc−1PC
+by Lemma 2, and factoring F Lc−1 out of the square bracket.
+
+
+Andrea Cavallo, Elvin Isufi
+Setup. The covariance stage outputs F channels z0,f = ψf(C)x (population) and ˆz0,f = ψf(ˆC)x (sample),
+f = 1, . . . , F. Each branch r of the higher-order stage computes, for ℓ= 1, . . . , Lh,
+zℓ,g
+r
+= ρ
+
+F
+X
+f=1
+Hℓ,gf
+r
+(Mr) zℓ−1,f
+r
+
+,
+ˆzℓ,g
+r
+= ρ
+
+F
+X
+f=1
+Hℓ,gf
+r
+( ˆ
+Mr)ˆzℓ−1,f
+r
+
+,
+(55)
+with z0,f
+r
+= z0,f, and the output is zL = P
+r ξrzLh
+r . Define
+ΓH = max
+r,ℓ,g,f ∥Hℓ,gf
+r
+( ˆ
+Mr) −Hℓ,gf
+r
+(Mr)∥2 ≤4PH
+γ
+∆M,
+(56)
+where the inequality is the last claim of Proposition 1, exactly as in (53).
+Proof. By Lemma 2, ∥z0,f∥2 ≤¯BC∥x∥2, and by (46) applied to each ψf,
+e0 := max
+f
+∥ˆz0,f −z0,f∥2 ≤∆H ∥x∥2 ≤OP
+
+¯PC∥C∥2
+N
+√
+T
+∥x∥2
+
+.
+(57)
+Since ρ is non-expansive with ρ(0) = 0 and ∥Hℓ,gf
+r
+(Mr)∥2 ≤BH,
+∥zℓ,g
+r ∥2 ≤
+X
+f
+BH∥zℓ−1,f
+r
+∥2 ≤FBH max
+f
+∥zℓ−1,f
+r
+∥2
+=⇒
+max
+g
+∥zℓ,g
+r ∥2 ≤(FBH)ℓ¯BC∥x∥2.
+(58)
+We now consider the error at a layer ℓ. Let eℓ= maxr,g ∥ˆzℓ,g
+r
+−zℓ,g
+r ∥2. Using non-expansiveness of ρ, the triangle
+inequality over f, and adding and subtracting Hℓ,gf
+r
+( ˆ
+Mr)zℓ−1,f
+r
+,
+∥ˆzℓ,g
+r
+−zℓ,g
+r ∥2 ≤
+X
+f
+
+∥Hℓ,gf
+r
+( ˆ
+Mr) −Hℓ,gf
+r
+(Mr)∥2 ∥zℓ−1,f
+r
+∥2 + ∥Hℓ,gf
+r
+( ˆ
+Mr)∥2 ∥ˆzℓ−1,f
+r
+−zℓ−1,f
+r
+∥2
+
+≤F ΓH (FBH)ℓ−1 ¯BC∥x∥2 + F(BH + ΓH) eℓ−1,
+(59)
+where we used (58) and ∥Hℓ,gf
+r
+( ˆ
+Mr)∥2 ≤BH + ΓH.
+Keeping the leading order, eℓ≤aℓ+ FBH eℓ−1 with
+aℓ= FΓH(FBH)ℓ−1 ¯BC∥x∥2. Unrolling the linear recursion,
+eLh ≤
+Lh
+X
+ℓ=1
+(FBH)Lh−ℓaℓ+ (FBH)Lhe0 = Lh F ΓH (FBH)Lh−1 ¯BC∥x∥2 + (FBH)Lhe0,
+(60)
+since every summand equals FΓH(FBH)Lh−1 ¯BC∥x∥2. Summing over the branches yields
+∥ˆzL −zL∥2 ≤
+X
+r
+ξr ∥ˆzLh
+r
+−zLh
+r ∥2 ≤eLh,
+(61)
+so the number of branches does not enter the bound because the coefficients ξr sum to 1.
+Finally, we compute the convergence rates. Inserting ΓH ≤4PH∆M/γ with ∆M from (34), and e0 from (57),
+∥ˆzL −zL∥2 ≤(FBH)Lh−1F
+h
+Lh ¯BC
+4PH
+γ
+∆M + BH ∆H
+i
+∥x∥2
+≤OP
+ 
+F LhBLh−1
+H
+∥C∥2
+N
+√
+T
+LhPH ¯B4
+CN
+γ
+
+¯BC∥C∥2 α2 +
+¯PCτ αF
+N
+
++ BH ¯PC
+
+∥x∥2
+!
+,
+(62)
+where the common factor ∥C∥2N/
+√
+T has been pulled out of both terms and numerical constants absorbed. This
+is the claim.
+■
+Extension to Γcov. Next, we extend Theorem 1 to consider Γcov. In this case, the higher-order stage receives
+estimated node features, so the input itself is perturbed. Since each channel of the covariance stage is a polynomial
+ψf(ˆC), its output covariance is a matrix function of ˆC alone, ˆCf
+z = ψf(ˆC) ˆC ψf(ˆC) = gf(ˆC) with gf(λ) =
+θf(λ)2λ, which is bounded and Lipschitz on the spectral interval. The input perturbation therefore inherits the
+OP (N/
+√
+B) rate of the sample covariance and enters the recursion of the proof of Theorem 1 as an additional
+additive term.
+
+
+Cumulant Neural Networks
+Corollary 1 (Stability with Γcov) Consider the CUNE of Theorem 1 with Γ = Γcov and statistics estimated
+from the B observations of a record, let λC bound the spectra of C, ˆC, and let ¯BC, ¯PC be the end-to-end constants
+of the covariance stage (Lemma 2). Under Assumptions 1–3, every output channel satisfies
+∥ˆzL −zL∥2 ≤OP
+
+NF LhBLh−1
+H
+∥C∥2
+N
+√
+B
+LhPH ¯B5
+C ∥C∥2 N
+γ
+
+¯BC∥C∥2 α2 +
+¯PC τ αF
+N
+
++ BH ¯BC
+  ¯BC + ¯PCλC
+
+.
+(63)
+Corollary 1 has the form of Theorem 1 with three substitutions: the record length B replaces T; the input
+norm ¯BC∥x∥2 and input error ¯PC∥x∥2 of the signal are replaced by those of the covariance features, ¯B2
+C∥C∥2
+and ¯BC( ¯BC + 2 ¯PCλC); and an extra factor N appears because the first higher-order layer aggregates NF input
+channels.
+The rate is unchanged, and the leading dependence on the dimension becomes N 3, the price of
+N-dimensional node features.
+Proof .
+With Γcov, the higher-order stage receives the NF
+columns of [ˆC1
+z, . . . , ˆCF
+z ], with
+ˆCf
+z
+=
+1
+B
+P
+b ψf(ˆC)xbx⊤
+b ψf(ˆC) = ψf(ˆC) ˆC ψf(ˆC) and population counterpart Cf
+z = ψf(C) C ψf(C). Since ψf(ˆC) is a
+polynomial in ˆC, both are matrix functions of the covariance, ˆCf
+z = gf(ˆC) and Cf
+z = gf(C) with gf(λ) = ¯θf(λ)2λ.
+On IC, by Lemma 2, |gf| ≤¯B2
+CλC and |g′
+f| ≤2 ¯BC ¯PCλC + ¯B2
+C =: Pg. We now follow the proof of Theorem 1
+with the input channels indexed by (f, n), z0,(f,n) = Cf
+zen, ˆz0,(f,n) = ˆCf
+zen (where en is the n-th canonical basis
+vector of RN). Their norm is bounded by ∥Cf
+z∥2 ≤¯B2
+C∥C∥2, which replaces ¯BC∥x∥2 in (58), and their error by
+e0 = max
+f,n ∥(ˆCf
+z −Cf
+z)en∥2 ≤max
+f
+∥gf(ˆC) −gf(C)∥F ≤Pg∥ˆC −C∥F ≤OP
+
+Pg∥C∥2
+N
+√
+B
+
+,
+(64)
+by Lemmas 1 and 3, which replaces (57). The contractions are estimated from the same B observations, so ∆M
+is given by (34) with T replaced by B. The first higher-order layer sums over NF input channels instead of F,
+so the factor F multiplying a1 and e0 in (59) becomes NF, while subsequent layers are unchanged. Unrolling as
+in (60) gives
+∥ˆzL −zL∥2 ≤(FBH)Lh−1NF
+h
+Lh ¯B2
+C∥C∥2
+4PH
+γ
+∆M + BHPg∥ˆC −C∥F
+i
+,
+(65)
+and inserting ∆M from (34) and the bound on ∥ˆC −C∥F , then factoring ∥C∥2N/
+√
+B and absorbing numerical
+constants, yields (63).
+■
+C
+EXPERIMENTAL DETAILS
+We report additional information on the datasets and settings of our experiments.
+C.1
+Datasets
+We provide details on the electrocardiography (ECG) datasets and preprocessing used in this work.
+PTB-XL (Wagner et al., 2022) contains 21,799 clinical 12-lead ECGs of 10 seconds from 18,869 patients,
+annotated by cardiologists with diagnostic, form and rhythm statements. We use the version sampled at 100 Hz
+(downloaded from2) and keep the first 5 seconds of the eight linearly independent leads (I, II, V1–V6), so that
+each record is X ∈R8×500. For PTB-XL diagnostic superclass, the labels are the five diagnostic superclasses
+provided with the dataset: normal ECG (NORM), myocardial infarction (MI), ST/T change (STTC), conduction
+disturbance (CD) and hypertrophy (HYP). We keep the 16,244 records whose diagnostic statements belong to
+a single superclass. We use the patient-wise folds provided with the dataset, with folds 1–8 as training pool and
+fold 10 as test set.
+Chapman–Shaoxing (Zheng et al., 2022) contains 45,152 12-lead ECGs of 10 seconds sampled at 500 Hz,
+one per subject, recorded at Chapman University and Shaoxing People’s Hospital and at Ningbo First Hospital
+(downloaded from3). Each record carries one or more diagnostic labels. We decimate the signals to 100 Hz with
+2https://physionet.org/content/ptb-xl/1.0.3/
+3https://physionet.org/content/ecg-arrhythmia/1.0.0/
+
+
+Andrea Cavallo, Elvin Isufi
+Table 1: Lag-1 autocorrelation of the within-record observations and resulting effective sample size Beff =
+B (1 −ρ1)/(1 + ρ1) for B = 500, averaged over records.
+Dataset
+ρ1
+Teff (of 500)
+PTB-XL, superclass
+0.77
+104
+Chapman, superclass
+0.74
+111
+Chapman, rhythm
+0.73
+108
+an anti-aliasing filter and keep the first 5 seconds of the same eight leads as for PTB-XL. We build two tasks.
+For Chapman diagnostic superclass, we map Chapman classes to the coarser PTB-XL superclasses based
+on the clinical meaning of each label: a record is normal if it only carries sinus-rhythm labels, and a record
+whose labels fall into several superclasses is assigned to the most specific one. Exact mappings are reported
+in the code attached to the submission. This results in 38,944 records. For Chapman rhythm, we keep the
+records carrying a single label and the five most frequent labels, which are all rhythms: sinus bradycardia (SB),
+sinus rhythm (SR), sinus tachycardia (ST), atrial flutter (AFL) and sinus irregularity (SA), resulting in 20,708
+records. Since Chapman provides no folds, we assign each record to one of 10 folds by hashing its identifier, and
+use folds 1–8 as training pool and fold 10 as test set, as for PTB-XL.
+Label budgets and preprocessing. For a budget of Tlab ∈{10, 20, 50, 100, 200} labelled records per class,
+we draw Tlab records per class for training and Tlab further records per class for validation from the training
+pool, with 5 independent draws (folds). The test set is the whole test fold and is the same for every budget and
+draw. Each lead is standardized with the mean and standard deviation of 50,000 observations sampled from the
+records of the training pool.
+Effective sample sizes. Table 1 reports the autocorrelation and effective sample sizes of ECG records, con-
+firming that within-record samples are correlated. While this contradicts our independence assumption, our
+theoretical results hold by replacing T with the effective sample sizes.
+C.2
+Hyperparameters and Implementation Details
+For all models on all datasets, we select the best hyperparameters on a validation set, per dataset, label budget and
+fold, using balanced accuracy. The selected configurations are available in the code attached to the submission.
+We specify the grids below.
+For CUNE on the ECG corpora, we optimize the order of the polynomial front end Kp ∈{3, 6}, the number of
+contractions in the operator bank R ∈{4, 8}, the filter order K ∈{1, 2}, the number of filter layers L ∈{1, 2}
+and the hidden size F ∈{16, 32}. The identity-bank ablation has R = 1 by construction, so we widen its hidden
+size to F ∈{16, 32, 64} to reach a parameter capacity comparable to CUNE-learned. On the synthetic mixtures
+we use Fcov ∈{1, 16}, and optimize K ∈{1, 2, 3}, R ∈{4, 8} and the node aggregation among {cat, mean} with
+hidden size F = 16 and 2 filter layers.
+For VNNs, we optimize the number of layers L ∈{1, 2, 3}, the embedding size F ∈{16, 32, 64}, the filter order
+K ∈{2, 3, 4}, the covariance normalization among {spectral, trace} and the node aggregation among {cat, mean},
+giving 108 configurations. The downstream readout is an MLP of 2 layers and hidden size F.
+For PCA, FastICA and JADE we set the number of components to the number of channels (8 on ECG, 20
+on the synthetic mixtures). The Raw Feat. baseline applies the same predictors directly to the input. The
+predictor is selected among logistic regression with C ∈{0.01, 0.1, 1, 10}, gradient boosting with {150, 300}
+iterations and learning rate {0.05, 0.1}, and MLPs.
+On the synthetic mixtures the MLPs have hidden sizes
+{(64), (128, 128), (256, 256, 256)} and ℓ2 penalty α ∈{10−3, 10−1}, giving 14 candidates. On ECG, two pre-
+dictor families are searched and validation keeps the better one.
+The first is an MLP with hidden sizes
+{(8), (32), (64, 64), (128, 128), (64, 64, 64), (128, 128, 128), (256, 256, 256)} and α ∈{10−3, 10−1}, evaluated on
+both aggregations of every input, the 4,000-column concat included. The second is the synthetic grid (logistic
+regression, gradient boosting and MLPs of {(64), (128, 128), (256, 256, 256)}), evaluated on the logvar aggrega-
+tion of the projections and on the concat aggregation of the raw input; in this family the (256, 256, 256) MLP is
+offered only below 512 input features, so on the raw concat its deepest MLP is (128, 128). The largest predictor
+
+
+Cumulant Neural Networks
+Table 2: Maximum number of trainable parameters over each model’s hyperparameter grid.
+Model
+Synthetic (N = 20)
+ECG (N = 8)
+CUNE (learned)
+21,860
+39,244
+CUNE (identity)
+7,364
+47,116
+VNN
+123,716
+76,869
+SISR
+–
+142,405
+PCA / FastICA / JADE
+137,988
+1,157,125
+Raw Feat.
+137,988
+1,157,125
+reaches 137,221 parameters on the 16-column aggregation and 1,157,125 on the 4,000-column one on ECG, both
+from the first family, and 137,988 on the synthetic mixtures, against 39,244 and 21,860 for the largest CUNE,
+so no baseline is capacity-limited relative to the model (Table 2).
+PCA, FastICA and JADE estimate a single projection matrix on a pool of unlabelled observations and apply it
+to every record: on the synthetic mixtures, the unlabelled pool of T observations; on ECG, 50,000 observations
+sampled from the training records. While this differs from CUNE and VNNs, which estimate covariances and
+cumulants per record, it results in better performance for these baselines. Therefore, we opt for this formulation
+to ensure that baselines are used in their best variant.
+For SISR we use the authors’ implementation of the stochastic algorithm from the public repository4, and we
+adapt it to our setting. Since each record carries a single label, we supervise the whole source vector instead of a
+single source. The prediction model is a linear classifier on the upper triangle of the covariance of the estimated
+sources, the statistic used by CUNE and VNNs, and its gradient with respect to every row of the unmixing matrix
+enters the proximal update. We optimize the supervision weight λ ∈{3 · 10−5, 1, 10, 30, 100} and the model
+learning rate ηp ∈{10−4, 10−3} over 3 seeds, with ηu = 10−3, batch shape (32, 64), the Huber density and weight
+decay 10−2. We train for at most 10,000 iterations and keep the checkpoint with the best validation balanced
+accuracy, evaluated every 250 iterations. As the jointly trained model has only 249 parameters, we also fix the
+unmixing matrix of the selected fit and train a separate predictor on its sources, with either the upper triangle of
+their covariance or their logvar aggregation as features, as suggested in the original paper (Mehta et al., 2025).
+This predictor is selected among the union of the ECG predictors above: logistic regression, gradient boosting
+and MLPs with hidden sizes {(8), (32), (64), (64, 64), (128, 128), (64, 64, 64), (128, 128, 128), (256, 256, 256)} and
+α ∈{10−3, 10−1}, giving 24 candidates per feature set, the largest with 142,341 parameters. For each fold, we
+report the jointly trained model or this predictor, whichever has the higher validation balanced accuracy.
+We implement CUNE, the VNNs and SISR in PyTorch (Paszke et al., 2019). We train CUNE and the VNNs
+for at most 300 epochs with patience 30 on validation balanced accuracy, batch size 64, and the Adam optimizer
+with learning rate 3 · 10−3 and weight decay 10−5, minimizing a class-weighted negative log-likelihood.
+We
+standardize every channel using statistics computed on the unlabelled training pool, normalize the covariance
+shift operator by its spectral norm, and normalize the operator bank jointly, by the largest spectral norm among
+its R matrices, so that the relative scale of the contractions is preserved. We implement PCA, FastICA, the
+MLPs, logistic regression and gradient boosting with scikit-learn (Pedregosa et al., 2011), and JADE following
+Cardoso’s reference implementation.
+For the finite-sample stability experiments, we use the best hyperparameter configuration from the main ex-
+periments for each dataset, fold and task, with 200 labeled records per class, and evaluate on the full test set.
+Since the perturbation acts on each record’s own observations, JADE is refit per record on the same subset of
+observations as CUNE, and its predictor is a fixed MLP with hidden sizes (128, 128) trained on the unperturbed
+features.
+Neural models are trained on an NVIDIA A40 GPU; SISR, the decompositions and the scikit-learn predictors
+run on CPU.
+4https://github.com/ronakdm/SISR
+
+
+Andrea Cavallo, Elvin Isufi
+250
+1000
+4000
+16000
+Pool size T
+0.6
+0.8
+Accuracy
+0
+4
+16
+Distractors D
+0.5
+0.6
+0.7
+0.8
+10
+20
+40
+80
+Dimension N
+0.6
+0.8
+CUNE (learned)
+CUNE (identity)
+VNN
+Raw Feat.
+PCA
+FastICA
+JADE
+Figure 5: Impact of parameters T, D on the synthetic dataset needle.
+10
+20
+50
+100
+200
+500
+Observations
+0.2
+0.4
+Accuracy
+PTB-XL, superclass
+10
+20
+50
+100
+200
+500
+Observations
+Chapman, superclass
+10
+20
+50
+100
+200
+500
+Observations
+Chapman, rhythm
+CUNE
+JADE
+Figure 6: Accuracy under finite-sample perturbations.
+D
+ADDITIONAL EXPERIMENTS
+We provide additional results by extending our synthetic evaluation, reporting task-accuracy under finite-sample
+estimation errors and measuring wall-clock times to corroborate our time complexity analysis.
+D.1
+Extended Synthetic Experiments
+Figure 5 shows the performance of CUNE and baselines on the synthetic dataset needle described in Section 5.1
+when varying the number of samples in the unlabeled pool T, the number of distractor sources D and the sample
+dimension N. At T = 250, all models produce near-random accuracy as statistical moments are poorly estimated.
+From T = 1000, increasing T yields improvements in CUNE-learned, JADE and FastICA, since they are better
+at estimating relevant sources for the task. PCA and VNNs are insensitive to the pool size, since the second-order
+statistics they consider are not relevant for the task. CUNE-identity drops at T = 16000, since a more accurate
+moment estimation makes the sources less distinguishable in this setting, which is by design unfavorable to
+CUNE-identity. Analogously, increasing the number of distractor sources D affects CUNE-identity significantly,
+since it makes it more difficult to discern task-relevant sources from distractors. All methods perform worse as
+N increases, but the advantage of CUNEs compared to alternatives remains as both variants always outperform
+the baselines. We do not report JADE’s results for N = 40, 80 because its computation time did not meet our
+time cutoff.
+D.2
+Extended Stability Analysis
+We report extended results for the stability analysis under the same protocol of the main paper.
+Accuracy under perturbations. Figure 6 shows the task accuracy of CUNE and JADE under finite-sample
+perturbations. CUNE maintains a consistent performance up to 200 samples, then suffers from a decrease in
+extreme low-sample regimes. JADE is less affected, although the sample projection is noisier (cf. Figure 4),
+because the prediction quality is lower in general (i.e., close to random guessing).
+JADE with pool estimations. Figure 7, instead, reports the stability of CUNE and JADE when JADE’s
+
+
+Cumulant Neural Networks
+0.2
+0.3
+0.4
+0.5
+Accuracy
+PTB-XL, superclass
+Chapman, superclass
+Chapman, rhythm
+10
+20
+50
+100
+200
+500
+Observations
+0
+1
+2
+3
+Emb. pert.
+" 10.7
+10
+20
+50
+100
+200
+500
+Observations
+" 9.0
+10
+20
+50
+100
+200
+500
+Observations
+" 9.9
+CUNE
+theoretical rate
+JADE
+Figure 7: Accuracy and embedding perturbations under finite-sample estimation errors with JADE’s cumulants estimated
+from a pool instead of per-record.
+250
+1k
+4k
+16k
+64k
+Observations
+0.0
+0.5
+1.0
+Emb. pert.
+degenerate
+250
+1k
+4k
+16k
+64k
+Observations
+needle
+250
+1k
+4k
+16k
+64k
+Observations
+multiclass
+CUNE (∙= 0:1)
+CUNE (∙= 0:3)
+JADE (∙= 0:1)
+JADE (∙= 0:3)
+theoretical rate
+Figure 8: Embedding perturbations under finite-sample estimation errors on synthetic datasets where sources have dif-
+ferent kurtosis κ.
+10
+20
+40
+Dimension N
+0.0
+0.5
+1.0
+Emb. pert.
+degenerate
+10
+20
+40
+Dimension N
+needle
+CUNE (T = 250)
+CUNE (T = 1000)
+JADE (T = 250)
+JADE (T = 1000)
+Figure 9: Embedding perturbations under finite-sample estimation errors for varying data dimension N.
+
+
+Andrea Cavallo, Elvin Isufi
+Table 3: Balanced test accuracy on the ECG tasks for CUNE and control models.
+Labels/class
+CUNE-id
+CUNE-learned
+CUNE-random
+Cov. swap
+MLP control
+PTB-XL (superclass)
+10
+35.0 ± 1.9
+32.7 ± 2.6
+34.7 ± 1.2
+29.9 ± 4.5
+29.5 ± 0.9
+20
+37.3 ± 1.4
+36.9 ± 1.7
+36.7 ± 3.2
+35.0 ± 1.7
+31.0 ± 1.9
+50
+44.8 ± 1.2
+43.9 ± 2.6
+44.1 ± 1.8
+39.8 ± 1.1
+35.2 ± 3.1
+100
+48.3 ± 1.1
+47.1 ± 2.1
+47.6 ± 1.6
+41.9 ± 1.5
+38.6 ± 1.4
+200
+50.2 ± 0.7
+50.4 ± 1.5
+49.5 ± 1.5
+45.7 ± 1.5
+41.0 ± 1.1
+Chapman (superclass)
+10
+34.2 ± 2.0
+36.5 ± 2.4
+32.9 ± 2.9
+32.8 ± 3.5
+32.4 ± 3.5
+20
+40.6 ± 1.8
+39.7 ± 1.8
+39.7 ± 2.1
+36.6 ± 2.4
+34.6 ± 2.6
+50
+44.4 ± 1.5
+44.0 ± 1.6
+43.8 ± 2.3
+42.6 ± 1.5
+38.1 ± 0.8
+100
+47.5 ± 2.2
+48.6 ± 1.2
+47.2 ± 1.2
+45.4 ± 1.9
+40.3 ± 1.7
+200
+51.1 ± 1.1
+51.1 ± 1.1
+51.5 ± 0.9
+48.0 ± 1.7
+42.6 ± 1.4
+Chapman (rhythm)
+10
+27.8 ± 2.4
+30.7 ± 1.8
+27.0 ± 1.6
+27.9 ± 1.1
+28.7 ± 2.6
+20
+32.5 ± 3.3
+33.1 ± 2.2
+33.2 ± 1.9
+31.8 ± 3.6
+30.4 ± 3.4
+50
+38.3 ± 3.1
+37.6 ± 2.2
+37.8 ± 2.4
+36.1 ± 2.4
+33.4 ± 4.5
+100
+42.4 ± 1.9
+41.2 ± 2.8
+39.6 ± 1.0
+38.6 ± 2.2
+35.7 ± 1.5
+200
+44.2 ± 0.6
+45.4 ± 0.8
+44.5 ± 1.5
+41.4 ± 1.5
+38.3 ± 0.8
+cumulants are computed from a pool instead of per-sample, with the pool size matched to the number of samples
+CUNE uses to estimate its statistics. Thus, this setting is closer to that of the main experiments in Figure 3.
+Also in this case, JADE’s performance remains worse than CUNE across perturbations, and its embedding
+perturbations are significantly larger.
+Stability of synthetic data. Figure 8 shows the stability results in a synthetic setting where all our theoretical
+assumptions are met. We evaluate two datasets where sources have different kurtosis values κ, which affects
+JADE. Consistently with the theoretical results, JADE’s stability largely depends on the source kurtosis, and
+for κ = 0.1 the embedding perturbation is large already with 32k samples.
+CUNE, instead, is significantly
+less sensitive to the source kurtosis. We also evaluate the impact of the data dimensionality N in Figure 9.
+Here, JADE’s stability is more significantly impacted by larger N than CUNE, which produces more consistent
+embeddings.
+D.3
+Additional Experimental Controls
+We present here the results of additional variants of CUNEs to validate their specific implementation. First,
+we evaluate a CUNE where the contraction matrices are selected at random, to validate the impact of learning
+multiple contraction directions. Second, we assess an MLP that receives in input the same statistics as CUNE-
+learned, to validate the need of graph-based neural networks. Third, we replace a covariance matrix instead of
+the cumulant matrix of a trained CUNE, to validate the need of cumulant-based graphs.
+On the synthetic tasks, where the label depends on a few specific source directions, CUNE-learned beats both
+identity and random, while random does not improve over identity (cf. Tables 4 and 3). On ECG, all three
+banks are close, with random marginally below the other two. This shows that adding random contractions is
+not beneficial on its own, and learning the relevant ones is required. As for the MLP and the covariance swap
+controls, they both perform worse than CUNE on real datasets (cf. Table 3). This justifies the effectiveness of
+graph-based neural networks and cumulant graphs, as opposed to alternative choices.
+D.4
+Wall-Clock Times
+Figure 10 shows a timing comparison between CUNEs, JADE and FOBI (followed by MLP readouts). CUNEs
+are pre-trained and the timing considers a forward pass, while for ICA baselines we also compute the time for
+source recovery. This corresponds to the scenario where these methods are applied to unseen data. Pre-trained
+CUNEs can be directly applied on re-computed data statistics, while ICA-based methods require to recover the
+sources first. This is also the setting considered in our complexity analysis in Section A.2.
+
+
+Cumulant Neural Networks
+Table 4: Balanced test accuracy on the synthetic tasks (N = 20, T = 4000) for CUNE-id, CUNE-learned and
+CUNE-random.
+Labels/class
+CUNE-id
+CUNE-learned
+CUNE-random
+Degenerate (chance 50%)
+25
+58.5 ± 2.4
+65.1 ± 6.3
+63.5 ± 6.1
+50
+65.6 ± 2.2
+74.4 ± 3.1
+69.2 ± 2.0
+100
+72.2 ± 3.1
+79.8 ± 1.7
+70.5 ± 0.9
+200
+77.7 ± 1.2
+85.7 ± 1.3
+73.5 ± 2.3
+400
+83.0 ± 1.1
+90.4 ± 1.6
+80.9 ± 1.0
+1600
+92.6 ± 0.9
+95.5 ± 0.5
+93.7 ± 0.9
+Needle (chance 50%)
+25
+72.4 ± 4.9
+81.7 ± 4.3
+75.3 ± 3.9
+50
+81.3 ± 1.9
+86.1 ± 1.3
+79.9 ± 2.3
+100
+84.8 ± 1.6
+90.3 ± 1.2
+85.8 ± 1.8
+200
+86.7 ± 1.2
+92.7 ± 0.8
+88.3 ± 0.9
+400
+91.1 ± 0.6
+94.9 ± 1.1
+91.5 ± 1.1
+1600
+96.2 ± 0.7
+97.9 ± 0.5
+96.8 ± 0.7
+Multiclass (chance 25%)
+25
+42.4 ± 3.9
+46.3 ± 4.8
+35.5 ± 2.5
+50
+47.7 ± 4.7
+58.4 ± 8.6
+39.8 ± 3.4
+100
+55.7 ± 0.9
+72.6 ± 3.9
+44.3 ± 2.0
+200
+62.8 ± 2.3
+81.8 ± 1.9
+51.0 ± 1.3
+400
+75.9 ± 0.9
+85.2 ± 0.3
+70.3 ± 2.1
+1600
+90.5 ± 0.5
+91.2 ± 0.8
+89.7 ± 0.6
+4
+8
+16
+32
+64
+128
+256
+Channels N
+100
+101
+102
+103
+104
+Time per record (ms)
+CUNE (learned)
+CUNE (identity)
+JADE
+FOBI
+Figure 10: Wall-clock times for CUNE, FOBI and JADE on synthetic data of increasing dimensionality N.
+Consistently with our theory, CUNEs and FOBI scale with the same rate with N, while JADE’s complexity
+increases much faster due to the O(N 2) contraction matrices it computes. CUNE-learned and CUNE-identity
+are shifted by a fixed offset related to the R contraction matrices of CUNE-learned as opposed to the one of
+CUNE-identity. However, R is independent from N, which avoids the expensive scaling of JADE.
+Main results. Table 5 reports the same results as Figure 3 in a tabular form for more detailed comparisons.
+We also performed a one-sided paired t-test over the 5 folds for CUNEs vs VNNs and CUNEs vs JADE. On
+synthetic datasets, CUNEs’ improvements are statistically significant for all datasets and label sizes (p ≤0.009),
+except for multiclass with 1600 labelled samples, where JADE performs comparably. On real datasets, CUNEs
+significantly outperform JADE at every label size on both superclass tasks (p ≤0.010), and at 10, 100 and 200
+labels per class on rhythm (p ≤0.037). Against VNNs, the gains are significant from 50 labels per class onwards
+on all three ECG tasks (p ≤0.046). At 10–20 labels per class the two are comparable. The test averaged over
+budgets is significant in all comparisons (p ≤0.007).
+
+
+Andrea Cavallo, Elvin Isufi
+Table 5: Balanced test accuracy (%, mean ± SD over 5 folds) of every method in Figure 3. Synthetic tasks
+(N = 20, T = 4000): budget = total number of labelled samples, chance 50% (degenerate, needle) and 25%
+(multiclass). ECG tasks: budget = labelled records per class, chance 20%. Best mean per row in bold.
+Budget
+CUNE
+(learned)
+CUNE
+(identity)
+VNN
+SISR
+Raw
+Feat.
+PCA
+FastICA
+JADE
+Degenerate (synthetic, labelled samples)
+25 65.1 ± 6.3
+58.5 ± 2.4
+52.6 ± 2.3
+–
+51.1 ± 1.6
+51.5 ± 1.4
+51.7 ± 1.0
+51.8 ± 1.3
+50 74.4 ± 3.1
+65.6 ± 2.2
+53.8 ± 1.1
+–
+53.2 ± 1.4
+53.7 ± 1.5
+55.9 ± 2.2
+55.2 ± 2.5
+100 79.8 ± 1.7
+72.2 ± 3.1
+58.7 ± 2.0
+–
+58.9 ± 2.7
+59.0 ± 2.4
+77.9 ± 2.8
+72.9 ± 1.7
+200 85.7 ± 1.3
+77.7 ± 1.2
+68.3 ± 2.8
+–
+66.8 ± 2.7
+69.2 ± 3.4
+84.9 ± 1.7
+80.6 ± 1.4
+400 90.4 ± 1.6
+83.0 ± 1.1
+80.1 ± 1.3
+–
+78.1 ± 0.7
+78.6 ± 1.1
+88.2 ± 0.7
+83.2 ± 0.7
+1600 95.5 ± 0.5
+92.6 ± 0.9
+92.7 ± 1.2
+–
+93.4 ± 0.4
+93.6 ± 0.5
+93.4 ± 0.6
+93.3 ± 0.5
+Needle (synthetic, labelled samples)
+25 81.7 ± 4.3
+72.4 ± 4.9
+53.5 ± 2.1
+–
+51.0 ± 1.3
+52.0 ± 1.4
+51.1 ± 1.2
+51.1 ± 0.9
+50 86.1 ± 1.3
+81.3 ± 1.9
+54.5 ± 2.8
+–
+53.7 ± 1.3
+53.9 ± 1.3
+59.3 ± 5.8
+60.0 ± 5.2
+100
+90.3 ± 1.2
+84.8 ± 1.6
+59.2 ± 3.1
+–
+58.2 ± 2.0
+59.5 ± 2.1
+90.8 ± 0.9 85.6 ± 1.7
+200 92.7 ± 0.8
+86.7 ± 1.2
+76.9 ± 3.0
+–
+69.3 ± 1.5
+69.9 ± 3.9
+91.9 ± 0.9
+88.2 ± 0.8
+400 94.9 ± 1.1
+91.1 ± 0.6
+88.4 ± 0.8
+–
+87.0 ± 1.3
+86.5 ± 1.4
+92.8 ± 1.1
+89.7 ± 0.9
+1600 97.9 ± 0.5
+96.2 ± 0.7
+96.0 ± 0.8
+–
+96.1 ± 0.6
+96.1 ± 0.5
+96.6 ± 0.5
+96.0 ± 0.4
+Multiclass (synthetic, labelled samples)
+25 46.3 ± 4.8
+42.4 ± 3.9
+26.8 ± 1.4
+–
+27.4 ± 1.0
+27.3 ± 1.4
+27.6 ± 1.7
+27.6 ± 1.4
+50 58.4 ± 8.6
+47.7 ± 4.7
+27.8 ± 1.6
+–
+30.3 ± 2.4
+30.2 ± 1.5
+29.5 ± 0.8
+29.8 ± 1.0
+100 72.6 ± 3.9
+55.7 ± 0.9
+33.8 ± 1.5
+–
+38.8 ± 1.6
+39.7 ± 1.8
+51.2 ± 1.5
+52.6 ± 1.7
+200 81.8 ± 1.9
+62.8 ± 2.3
+53.3 ± 1.4
+–
+52.1 ± 1.8
+52.9 ± 1.0
+67.7 ± 1.1
+69.2 ± 1.3
+400 85.2 ± 0.3
+75.9 ± 0.9
+75.0 ± 1.9
+–
+73.5 ± 1.0
+73.8 ± 1.2
+75.6 ± 1.0
+77.6 ± 0.6
+1600
+91.2 ± 0.8
+90.5 ± 0.5
+90.1 ± 0.5
+–
+91.8 ± 1.0
+92.1 ± 1.1
+91.4 ± 0.4
+91.9 ± 0.4
+PTB-XL, superclass (labelled records per class)
+10
+32.7 ± 2.6
+35.0 ± 1.9 32.1 ± 3.0
+30.7 ± 3.9
+29.6 ± 2.3
+28.8 ± 3.8
+26.7 ± 4.4
+27.6 ± 3.1
+20
+36.9 ± 1.7
+37.3 ± 1.4 36.9 ± 0.9
+32.1 ± 2.1
+30.8 ± 1.3
+31.1 ± 3.2
+26.6 ± 3.5
+28.6 ± 2.8
+50
+43.9 ± 2.6
+44.8 ± 1.2 40.1 ± 1.3
+37.6 ± 4.1
+33.3 ± 1.4
+35.1 ± 2.3
+31.7 ± 1.3
+31.2 ± 1.9
+100
+47.1 ± 2.1
+48.3 ± 1.1 43.0 ± 1.7
+41.1 ± 2.1
+35.9 ± 3.3
+36.1 ± 0.7
+32.3 ± 1.5
+32.2 ± 2.0
+200 50.4 ± 1.5
+50.2 ± 0.7
+45.4 ± 1.5
+43.0 ± 2.2
+39.2 ± 1.0
+37.7 ± 1.9
+34.3 ± 0.6
+35.3 ± 1.5
+Chapman, superclass (labelled records per class)
+10 36.5 ± 2.4
+34.2 ± 2.0
+35.7 ± 3.8
+34.4 ± 2.7
+28.1 ± 3.2
+30.0 ± 2.9
+25.7 ± 4.4
+26.5 ± 3.4
+20
+39.7 ± 1.8
+40.6 ± 1.8 39.6 ± 1.3
+35.7 ± 2.2
+29.7 ± 4.7
+32.9 ± 1.4
+30.3 ± 3.3
+30.4 ± 2.7
+50
+44.0 ± 1.6
+44.4 ± 1.5 43.1 ± 1.7
+41.5 ± 1.7
+32.1 ± 2.4
+34.3 ± 1.4
+35.0 ± 2.2
+33.6 ± 2.3
+100 48.6 ± 1.2
+47.5 ± 2.2
+45.8 ± 1.5
+44.5 ± 1.4
+35.4 ± 1.0
+36.2 ± 1.5
+38.6 ± 0.6
+34.9 ± 1.2
+200 51.1 ± 1.1 51.1 ± 1.1 48.7 ± 1.1
+47.7 ± 1.6
+38.7 ± 1.5
+37.9 ± 1.5
+38.9 ± 0.5
+36.5 ± 1.1
+Chapman, rhythm (labelled records per class)
+10
+30.7 ± 1.8
+27.8 ± 2.4
+28.7 ± 3.2 31.1 ± 1.1
+27.1 ± 3.5
+25.9 ± 4.0
+27.7 ± 2.3
+26.0 ± 4.0
+20
+33.1 ± 2.2
+32.5 ± 3.3
+32.8 ± 2.2 35.2 ± 1.7
+28.5 ± 3.1
+27.9 ± 2.2
+30.0 ± 2.9
+33.1 ± 3.1
+50
+37.6 ± 2.2
+38.3 ± 3.1 36.1 ± 3.1
+37.0 ± 2.9
+33.7 ± 2.9
+29.3 ± 1.2
+34.6 ± 1.5
+35.7 ± 2.3
+100
+41.2 ± 2.8
+42.4 ± 1.9
+39.1 ± 0.9
+40.2 ± 1.8
+42.7 ± 0.7
+30.1 ± 1.8
+35.3 ± 1.4
+37.0 ± 2.1
+200
+45.4 ± 0.8
+44.2 ± 0.6
+40.2 ± 0.6
+40.5 ± 2.0
+51.2 ± 1.8
+32.2 ± 1.5
+37.4 ± 0.6
+38.4 ± 0.6

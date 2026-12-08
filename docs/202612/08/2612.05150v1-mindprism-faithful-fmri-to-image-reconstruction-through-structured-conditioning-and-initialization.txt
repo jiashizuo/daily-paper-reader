@@ -1,0 +1,2866 @@
+MindPrism: Faithful fMRI-to-Image Reconstruction through Structured
+Conditioning and Initialization
+Yoohwan Hwang
+Sangmin Jo
+Wootaek Jeong
+Heung-Il Suk∗
+Department of Artificial Intelligence, Korea University, Seoul, South Korea
+{yoohwan98, sangminjo, wtjeong, hisuk}@korea.ac.kr
+Conventional pipelines
+coarse: animal
+MindPrism (Ours)
+Semantic
+category
+coarse
+animal
+fine
+elephant
+coarse
+animal
+fine
+elephant
+Stimulus
+zebra
+sheep
+zebra
+Spatial
+layout
+Initial
+noise
+Figure 1. Conventional pipelines vs. MindPrism. Top: conventional reconstructions reach the coarse category of the stimulus (animal)
+but hallucinate another fine category. Middle: condition-token similarity and reconstructions, highlighting position-specific tokens in
+MindPrism (numbers averaged over all test images). Bottom: starting noise, initial latents, and reconstructions with Gaussian or Frequency
+Split (FS) noise. FS removes low-frequency noise to preserve the decoded layout and color.
+Abstract
+While recent generative models have enabled highly real-
+istic image reconstruction from functional magnetic reso-
+nance imaging (fMRI), these models frequently generate
+plausible hallucinations that miss the precise objects and
+regional content of the original stimulus.
+To bridge the
+gap between realism and faithful stimulus recovery, we pro-
+pose MindPrism. Our framework addresses this challenge
+through two key innovations: structured visual condition-
+ing and frequency-aware generation. First, MindPrism de-
+composes the semantic condition into overall scene seman-
+tics, decoded through readable and correctable coarse-to-
+*Corresponding author.
+fine categories, and spatially specific token residuals, cap-
+turing both what objects are present and where they are lo-
+cated. Second, we introduce Frequency Split Initialization,
+which selectively attenuates low-frequency noise applied to
+the decoded low-level latent. This preserves recovered com-
+position and color cues without sacrificing the generative
+prior’s ability to refine high-frequency details. Extensive ex-
+periments on the Natural Scenes Dataset demonstrate that
+MindPrism achieves state-of-the-art performance across all
+ten quantitative metrics. Furthermore, test-time interven-
+tions validate that our token residuals explicitly govern spa-
+tial object placement, confirming MindPrism’s highly inter-
+pretable and structurally faithful decoding capabilities.
+1
+arXiv:2612.05150v1  [cs.CV]  3 Dec 2026
+
+
+1. Introduction
+Decoding visual experience from brain activity has long
+been a central goal of visual neuroscience. Reconstruct-
+ing images from functional magnetic resonance imaging
+(fMRI) makes the decoded information directly visible, in
+terms of recognizable objects, their appearance, and the
+composition of the scene. Advances in large-scale datasets
+that pair natural images with fMRI responses [1] and pre-
+trained image generative models [26, 33, 34, 36] have en-
+abled increasingly realistic reconstructions [5, 19, 27, 29].
+Realism, however, is not the same as fidelity. While cur-
+rent models synthesize visually plausible images, they fre-
+quently suffer from generative hallucinations, depicting a
+scene of the same general category rather than faithfully re-
+covering the particular objects and precise spatial arrange-
+ments of the actually viewed stimulus.
+To bridge this gap, recent methods typically employ a
+dual-branch architecture: a high-level branch and a low-
+level branch [3, 12, 19, 28]. The high-level branch maps
+fMRI responses to features extracted by pretrained image
+encoders such as CLIP, using their semantic representations
+to guide image generation. The low-level branch recon-
+structs a low-level image or its latent representation to pro-
+vide appearance and layout cues. In pipelines initialized
+from the low-level image, noise is added to its latent repre-
+sentation, which is then refined under the predicted visual
+condition [3, 19], in the spirit of SDEdit [17]. Stimulus
+fidelity therefore depends on how much stimulus-specific
+information each branch delivers to the generator.
+Despite these advances, existing methods have two lim-
+itations. First, their visual conditions are only weakly or-
+ganized by semantic category or spatial position. Al-
+though the low-level image provides an initial estimate of
+the stimulus, it cannot fully compensate for these gaps, as
+the visual condition continues to guide the content and spa-
+tial organization of the reconstruction throughout denoising.
+Our analysis reveals both types of gaps. The conditions pre-
+dicted by previous methods usually reach the correct coarse
+category but often miss the fine category within it (Fig. 1,
+top). Furthermore, the predicted condition tokens carry in-
+sufficient position-specific information. When each patch
+token is regressed separately [3], the variation across tokens
+is only about a third as strong as in the stimulus. When the
+full token array is regressed [28], this variation has the right
+strength but agrees only weakly with that of the stimulus.
+Such conditions coincide with both semantic and structural
+errors, such as the omission of the banana and distortions in
+the spatial arrangement of objects (Fig. 1, middle). Second,
+at inference, the noise added to the initial latent disrupts
+the cues already recovered in the low-level image. This
+noise is necessary to let the generator revise an imperfect
+estimate, but its low-frequency components act at the scale
+of scene layout and color, and they overwrite these cues be-
+fore denoising begins (Fig. 1, bottom).
+To address these fundamental limitations, we propose
+MindPrism, a novel framework that strictly preserves stim-
+ulus fidelity by improving both the conditioning signal and
+the diffusion starting point. To construct a precise visual
+condition, MindPrism explicitly disentangles the prediction
+space. It infers overall scene semantics through a hierar-
+chical coarse-to-fine categorical decoder, while a dedicated
+Spatial Estimator predicts token-specific residuals to cap-
+ture how visual content varies across image regions. For
+the generation phase, we introduce Frequency Split Initial-
+ization. By removing the low-frequency band of the noise
+added to the decoded low-level latent, we safeguard the
+spatial layout and color composition, leaving only high-
+frequency noise to guide detail refinement.
+In summary, our main contributions are:
+• We identify two critical information bottlenecks in cur-
+rent fMRI-to-image pipelines—spatial/semantic flatten-
+ing due to fMRI signal noise and structural disruption
+from standard diffusion noise—and propose MindPrism
+to resolve both, achieving state-of-the-art reconstruction
+fidelity on the Natural Scenes Dataset.
+• We introduce a structured visual condition that explic-
+itly disentangles overall scene semantics from position-
+specific token residuals that dictate spatial object place-
+ment, supervising each separately; coarse-to-fine cate-
+gories keep the semantics readable and correctable.
+• We propose Frequency Split Initialization, a training-
+free technique that selectively attenuates low-frequency
+noise to preserve decoded low-level latent cues during
+conditional generation, and that also improves an exist-
+ing pipeline without retraining.
+2. Related Work
+Visual conditions for fMRI-to-image reconstruction.
+Recent fMRI-to-image methods map neural responses into
+the representations of pretrained visual encoders and gen-
+erative models [5, 27, 29], and cross-subject models make
+this mapping more data-efficient [9, 11, 20, 28, 31]. Many
+pipelines further combine high-level semantic conditions
+with decoded low-level images [3, 19, 28], and others refine
+how the decoded features drive generation [12, 37]. Image
+representations such as CLIP features describe both what
+an image contains and where it appears. Their semantics
+follow categories from broad to specific, which hierarchy-
+aware recognition exploits [4, 10, 14], and their patch to-
+kens retain localized content used for dense prediction [23].
+These reconstruction methods, however, leave this structure
+implicit and regress the target features as a single whole,
+either the full token array [28] or each patch [3].
+Be-
+cause fMRI signals are noisy, such regression pulls uncer-
+tain components toward their mean, flattening the variation
+of content across positions. The resulting conditions con-
+2
+
+
+vey what a scene is about, but less precisely which objects
+it contains and where they appear.
+Noise design and frequency-aware generation.
+Image-
+guided diffusion balances preserving an input against mod-
+ifying it with a generative prior [8]. A common approach
+perturbs the input and denoises it from an intermediate noise
+level [17], as do reconstruction pipelines that start from a
+decoded low-level image [3, 19]. The frequency content of
+the noise also matters. Although all frequencies of white
+Gaussian noise carry comparable energy, its low-frequency
+components largely determine the global structure and color
+of the generated image [15, 32], and replacing them with the
+low-frequency content of a color reference steers generation
+toward that reference without training [35]. In reconstruc-
+tion, this works against the input: a decoded low-level im-
+age is blurry and carries its information mainly in the low
+frequencies, which is exactly the band in which the added
+Gaussian noise injects random structure and color before
+denoising begins.
+MindPrism addresses both points.
+Its condition com-
+bines overall scene semantics, decoded through coarse-to-
+fine category decisions, with explicitly supervised token
+residuals, so that it specifies both what the stimulus con-
+tains and where. Its Frequency Split Initialization removes,
+rather than replaces, the low-frequency band of the noise
+added to the decoded latent, keeping the decoded layout and
+color while the remaining noise still allows refinement.
+3. Method
+3.1. Framework Overview
+MindPrism reconstructs an observed stimulus from x ∈
+RVs, the normalized responses of Vs fMRI voxels from sub-
+ject s. As shown in Fig. 2, the Semantic Encoder branch
+uses (i) a Coarse Estimator and (ii) a Fine Estimator to pre-
+dict the overall scene semantics g. The Spatial Encoder
+branch predicts token residuals bS that describe how visual
+content varies across positions. Together with a fixed ref-
+erence µ, these outputs jointly form the structured visual
+condition of the diffusion generator, which starts from the
+decoded low-level latent with Frequency Split noise.
+Structured visual condition.
+A frozen CLIP image en-
+coder [7, 21] provides the supervision C(I) ∈RN×d for an
+image I, where N is the number of tokens and d is their di-
+mension. Let µ ∈RN×d be the mean feature of the training
+images. Using µ as a common visual reference, the model
+learns stimulus-specific deviations through the centered tar-
+get Z = C(I) −µ. Accordingly, the predicted condition
+is
+bCn = µn + g + bSn,
+(1)
+where n indexes token positions, g ∈Rd is the overall scene
+semantics, and bS ∈RN×d has zero mean over tokens. This
+decomposition separates the content shared by all positions,
+which g summarizes, from how content varies across posi-
+tions, which bS describes, and allows each part to be super-
+vised and analyzed separately.
+3.2. Semantic Encoder Branch
+In the CLIP space, fine categories form clusters within their
+coarse category, and when a predicted condition misses the
+fine category, the error mostly remains within the correct
+coarse category (supplementary material). We therefore de-
+code the overall scene semantics from coarse to fine cate-
+gories. The Semantic Encoder maps x to a hidden feature
+h ∈Rm (fMRI cond in Fig. 2), where m is the hidden
+dimension. The Coarse and Fine Estimators then predict vi-
+sual token arrays Rc, Rf ∈RN×d, each with a token head
+consisting of MLP blocks followed by Transformer layers
+over the N tokens.
+Coarse Estimator.
+From the feature h of the Seman-
+tic Encoder, a classification head (ClsHead) predicts the
+coarse-category probabilities pc (12 COCO supercate-
+gories), and these probabilities guide the token head that
+produces Rc. Its target Tc combines class prototypes, the
+averages of centered CLIP features of training images in
+each coarse category, according to the coarse labels qc of
+the stimulus. Rc thus represents the visual content shared
+by the stimulus’s coarse categories.
+Fine Estimator.
+The Fine Estimator receives the feature
+h together with pc and Rc. With this coarse context, its clas-
+sification head predicts the probabilities pf (80 fine COCO
+categories), which in turn guide the token head that pro-
+duces Rf. Its target is the remainder Tf = Z −Tc, so
+Rf represents the visual detail beyond the coarse content,
+guided by the fine categories. Because the coarse predic-
+tion is an input rather than an auxiliary output, coarse ev-
+idence propagates to the fine categories and to the overall
+semantics (Sec. 4.4).
+Overall scene semantics.
+The combined predictions pro-
+vide the overall scene semantics g = AvgPool(Rc + Rf).
+Both estimators are supervised with token-level targets,
+while only their combined token mean enters the final con-
+dition; the variation across tokens is left to the Spatial Esti-
+mator.
+Training objective.
+For a predicted token array R and its
+target T, we use
+ℓvis(R, T) = ∥R −T∥2
+2 + λcos
+
+1 −cos(R, T)
+
+.
+(2)
+3
+
+
+(a) Disentangled
+Condition Prediction
+Semantic
+Enc
+fMRI
+cond
+Coarse Estimator
+ClsHead
+MLP
+Transformer
+Fine Estimator
+ClsHead
+MLP
+Transformer
+(b) In CLIP Space
+Token
+spatial information
+Dog
+Animal
+Target
+Cat
+(c) Frequency Split Initialization
+Low-level
+image
++
+Frequency Split
+noise
+fMRI
+CLIP
+Enc
+Spatial
+Enc
+fMRI
+cond
+Mean
+MLP
+Transformer
+Spatial Estimator
+Structured visual condition
+Token mean
+Hierarchical
+coarse-to-fine
+Food
+Vehicle
+Diffusion
+Generator
+Training Images
+Reconstructed
+Figure 2. MindPrism architecture. (a) Category-guided coarse-to-fine prediction from the Semantic Encoder branch estimates the overall
+scene semantics, while the Spatial Estimator predicts token-specific residuals. Together with the fixed reference mean µ, they form the
+structured visual condition bC. (b) In CLIP space, g carries the condition from the reference µ to the semantic cluster of the stimulus, and
+bS refines each token toward its specific target. (c) Frequency Split Initialization attenuates the low-frequency noise added to the low-level
+latent decoded from fMRI.
+Cosine similarity is computed over the flattened token ar-
+rays, and λcos weights direction alignment. The estimators
+are trained jointly with the category losses,
+Lcf = ℓvis(Rc, Tc) + ℓvis(Rf, Tf)
++ BCE(pc, qc) + BCE(pf, qf).
+(3)
+3.3. Spatial Encoder Branch
+Images with similar overall semantics can differ in their
+accompanying objects, regional appearance, and configu-
+ration. Thus, the Spatial Encoder branch complements the
+overall scene semantics g by predicting how visual content
+varies across token positions. We capture these stimulus-
+specific differences by
+Sn = Zn −AvgPool(Z),
+(4)
+where Z = C(I) −µ is the centered image representation
+defined above. Here, Sn describes the visual information at
+position n relative to the image’s token mean. The Spatial
+Encoder maps x to a hidden feature hsp, and a token head
+produces U ∈RN×d, from which we remove the token
+mean,
+bSn = Un −AvgPool(U),
+(5)
+so that bS changes the differences between positions with-
+out altering g. Under uncertainty, a squared-error objec-
+tive tends to shrink such residuals toward zero, which flat-
+tens the differences between tokens. We therefore supervise
+their direction and magnitude separately:
+Lsp = 1 −cos(bS, S) +
+"
+log max(∥bS∥, ε)
+max(∥S∥, ε)
+#2
+,
+(6)
+computed over the full token arrays, where ε > 0 stabilizes
+the ratio. The cosine term aligns the pattern of the residu-
+als, and the log-norm term matches their strength. Trained
+with a squared error instead, the same estimator recovers the
+pattern equally well but only a third of the strength, and its
+reconstructions are significantly worse on five of the eight
+standard metrics (supplementary material).
+3.4. Frequency Split Initialization
+While the visual condition specifies content, the indepen-
+dently decoded low-level image provides composition and
+color cues, which the noise added during image-guided ini-
+tialization can disrupt. Frequency Split Initialization acts as
+a high-pass filter on this noise.
+Let zlow denote the VAE latent of the low-level im-
+age, which is decoded from fMRI by the low-level branch
+adopted from [3], based on a deep image prior [30]. Given
+Gaussian noise ϵ ∼N(0, I), Frequency Split Initialization
+constructs the starting latent as
+ϵFS = ϵ −Lτ(ϵ),
+u = zlow + σϵFS,
+(7)
+where Lτ is a Gaussian low-pass filter with standard devia-
+tion τ over the latent spatial dimensions and σ is the noise
+level of the starting step. We remove only the low-frequency
+component of the added noise, leaving the low-level latent
+intact and retaining high-frequency noise for detail refine-
+ment, while subsequent denoising can still modify coarse
+structure.
+Starting from u, the unCLIP generator [3, 22, 28], fine-
+tuned to the fMRI-predicted conditions, denoises under bC,
+followed by SDXL refinement of [3] (Sec. 4.2).
+4. Experiments
+4.1. Dataset
+We evaluate MindPrism on the Natural Scenes Dataset
+(NSD) [1], which contains repeated fMRI measurements
+4
+
+
+from eight participants viewing natural images from
+COCO [16]. Training uses data from eight subjects, and
+reconstruction is evaluated on subjects 1, 2, 5, and 7 using
+the 1,000 shared test images, whose responses are averaged
+over three presentations. Following [3], the 1,329 image
+identities of the subject 1 validation set are excluded from
+supervised fitting. Unless otherwise stated, we report the
+mean performance over the four evaluated subjects. Data
+details are provided in the supplementary material.
+4.2. Implementation Details
+Architecture and training.
+The frozen OpenCLIP ViT-
+bigG/14 encoder provides 256 × 1664 features. The neural
+decoders use subject-specific input projections, four resid-
+ual MLP blocks of width 2,048, and Transformer token
+heads. The coarse-to-fine decoder is trained first (λcos =
+0.1), and its trunk initializes the Spatial Estimator. We ag-
+gregate predictions from five independently seeded Spatial
+Estimators to reduce prediction variability. This averaging
+is not the source of the gains: with a single estimator and
+a generator re-tuned to it, MindPrism still outperforms the
+compared methods on all ten metrics (supplementary ma-
+terial). With the decoders frozen, the denoising network is
+fine-tuned on the predicted conditions. Inference uses a 50-
+step Euler sampler [13] started at step 14 as in [3], classifier-
+free guidance of 5.0, and τ = 2 latent pixels for Frequency
+Split Initialization, chosen on the validation set. The gen-
+erated 256 × 256 image undergoes this SDXL refinement
+to produce the final 224 × 224 reconstruction. We generate
+one output per stimulus without candidate selection or ad-
+ditional denoising steps. Optimization settings are given in
+the supplementary material.
+Evaluation.
+Following [3, 28], we report eight stan-
+dard metrics: PixCorr, SSIM, two-way identification with
+AlexNet layers 2 and 5, InceptionV3, and CLIP ViT-L/14,
+and correlation distances with EfficientNet-B1 and SwAV.
+We also report the cosine similarity of CLIP-L and DI-
+NOv2 [18] features. All methods are evaluated with the
+same evaluator. To measure category content, linear read-
+outs trained on ground-truth image embeddings predict the
+coarse and fine COCO categories from each method’s pre-
+dicted condition and from its reconstruction. Because these
+readouts operate in the CLIP space that also supervises
+our model, and our model is trained with category targets,
+we additionally use two evaluators outside this space: a
+Mask2Former panoptic segmenter [6] that detects COCO
+objects in the stimuli and reconstructions, and a vision-
+language model (Qwen3-VL-8B [2]) that names the cat-
+egory of a reconstruction without seeing the stimulus, or
+chooses which of two reconstructions is closer to a given
+stimulus. For each test image, metrics are averaged over
+the four subjects. Differences are tested with a paired boot-
+strap over test images with Holm correction over the eight
+standard metrics (p < .05).
+4.3. Experimental Results
+Reconstruction fidelity.
+MindPrism achieves the best
+score on all ten metrics (Table 1, top). Against the next
+best score, the differences are significant on seven of the
+eight standard metrics and on par for AlexNet(2), and the
+CLIP-L gain is significant in each of the four subjects. Im-
+provements span low-level measures (PixCorr +.023, SSIM
++.005) and semantic ones (CLIP-L +.009, 95% bootstrap
+CI [.007, .012]; DINOv2 +.016). When each evaluated sub-
+ject provides only one hour of data (Table 1, bottom), Mind-
+Prism is best on eight of ten metrics and its CLIP-L mar-
+gin over the next best score doubles (.651 vs. .633). The
+two exceptions are the AlexNet metrics, which compare lo-
+cal edges and textures at their image positions. This de-
+tail is supplied by the token residual (without it, AlexNet(2)
+drops from .931 to .778), which is one vector per token posi-
+tion rather than one vector shared by all positions and thus
+harder to estimate from scarce data (supplementary mate-
+rial).
+Stimulus-specific content.
+Table 2 examines whether the
+reconstructions contain the right objects. MindPrism recov-
+ers category information best both in its condition and in its
+final images, with the largest margins at the fine level (fine
+mAP .611 vs. .588 in the condition and .586 vs. .551 in the
+reconstruction). Evaluators outside the CLIP space support
+this result: the object detector finds more of the stimulus
+objects in MindPrism reconstructions (recall .675 vs. .654,
+mAP .465 vs. .423; both differences significant), and the
+VLM names the stimulus category more often from the re-
+construction alone (74.5% vs. 72.2%). Two measures with-
+out any category list agree: shown the stimulus and two re-
+constructions, the VLM judges the MindPrism reconstruc-
+tion closer to the stimulus in 55.6–83.5% of the compar-
+isons with the other methods (all 95% CIs above 50%), and
+MindPrism also ranks first in similarity to the human cap-
+tions of the stimuli. More of the stimulus objects are also
+detected near their true position (47.2% vs. 44.6% for the
+strongest baseline; supplementary material).
+Qualitative comparison.
+In Fig. 3, MindPrism recovers
+the specific objects of the stimulus where the other methods
+often hallucinate a plausible but different one: the elephant
+beside the person, the fire hydrant, and the bird at the win-
+dow become people, a horse, and a cat in other reconstruc-
+tions.
+4.4. Analysis
+Which component yields which gain.
+Table 3 removes
+the Spatial Estimator, Frequency Split Initialization (FS),
+5
+
+
+GT
+MindEye2
+NeuroPictor
+MindTuner
+Brain-IT
+Ours
+GT
+MindEye2
+NeuroPictor
+MindTuner
+Brain-IT
+Ours
+Figure 3. Qualitative reconstruction comparison. Stimuli (GT) and reconstructions from MindEye2, NeuroPictor, MindTuner, Brain-IT,
+and MindPrism (Ours). The examples compare object identity, accompanying scene content, and composition.
+Table 1. Reconstruction fidelity on NSD. Mean over subjects 1, 2, 5, and 7 on 1,000 test images. Top: full training data (about 40 hours
+per subject). Bottom: one hour of data per evaluated subject; MindPrism and Brain-IT (official code) are trained from scratch on these
+data, whereas MindEye2 and MindTuner are pretrained on the full data of the other seven subjects, a less strict setting. Bold: best within
+each block. † Our re-implementation (no public code). ‡ Authors’ released reconstructions, available for 982 of the test images.
+Method
+PixCorr↑
+SSIM↑
+Alex(2)↑
+Alex(5)↑
+Inc.↑
+CLIP↑
+Eff.↓
+SwAV↓
+CLIP-L↑
+DINO↑
+MindEye2
+.329
+.463
+.965
+.986
+.952
+.923
+.624
+.356
+.698
+.359
+NeuroPictor‡
+.233
+.408
+.965
+.983
+.949
+.929
+.636
+.349
+.711
+.342
+MindTuner†
+.316
+.466
+.948
+.980
+.940
+.908
+.665
+.386
+.676
+.314
+Brain-IT
+.377
+.496
+.988
+.995
+.975
+.963
+.564
+.322
+.734
+.449
+MindPrism (Ours)
+.400
+.501
+.990
+.996
+.979
+.970
+.543
+.303
+.743
+.465
+One hour of data per evaluated subject
+MindEye2
+.200
+.450
+.848
+.899
+.814
+.788
+.811
+.476
+.615
+.148
+MindTuner†
+.186
+.447
+.825
+.872
+.786
+.740
+.859
+.517
+.584
+.107
+Brain-IT
+.263
+.457
+.959
+.970
+.885
+.867
+.758
+.453
+.633
+.217
+MindPrism (Ours)
+.285
+.483
+.931
+.963
+.897
+.889
+.729
+.419
+.651
+.234
+or both, and also applies our FS to Brain-IT without re-
+training. The two parts of MindPrism act on different mea-
+sures. FS raises low-level fidelity in either pipeline (PixCorr
++.025 in MindPrism and +.027 in Brain-IT with the same
+noise seed), while the semantic metrics change by at most
+.003.
+The structured visual condition improves content:
+even without the Spatial Estimator and FS (w/o both), the
+Semantic Encoder branch alone exceeds Brain-IT in CLIP-
+L (.742 vs. .734) and fine-category mAP (.580 vs. .551),
+and with FS in both pipelines MindPrism is higher than
+Brain-IT + FS on eight of the ten metrics and in category
+content (fine-category mAP .586 vs. .546, object detection
+mAP +.040; 95% CIs exclude zero). The two exceptions,
+PixCorr and SSIM, reward staying close to the start: the
+blurry low-level image alone scores .435 and .519, above
+every final reconstruction, and Brain-IT + FS departs from
+it less (pixel correlation with the low-level image .707 vs.
+.668). The Spatial Estimator, in contrast, improves PixCorr
+with the stimulus (.388 to .400) while the pixel correlation
+with the low-level image is unchanged (.668), i.e., it sup-
+plies layout of the stimulus that the low-level image lacks; it
+also raises fine-category mAP (.571 to .586), DINOv2, and
+SwAV. Only SSIM is slightly higher without it, as those re-
+constructions are structurally closer to the smooth low-level
+image (SSIM to it .513 vs. .503). Among the MindPrism
+variants, the full model achieves the highest PixCorr and
+fine-category accuracy. Details are in the supplementary
+material.
+Role of the coarse-to-fine hierarchy.
+To test whether
+coarse evidence reaches the fine categories and the image
+(Sec. 3.2), we run a diagnostic: at test time, we replace
+only the coarse probabilities pc with the coarse targets of
+the stimulus and compare with a decoder that receives the
+same pc but predicts the fine level independently (Parallel).
+6
+
+
+Table 2. Stimulus-specific semantic content. Category readouts from the predicted condition and from the reconstruction, object detection
+with Mask2Former, and judgments of a vision-language model (VLM). VLM accuracy: the category named from the reconstruction alone
+matches the stimulus. NeuroPictor provides no condition in the CLIP token space.
+Readout from condition
+Readout from reconstruction
+Object detection
+VLM judge
+Method
+Coarse mAP
+Fine mAP
+Fine top-1
+Coarse mAP
+Fine mAP
+Fine top-1
+Recall
+mAP
+Accuracy
+MindEye2
+.775
+.523
+.627
+.737
+.450
+.589
+.586
+.346
+.656
+NeuroPictor‡
+–
+–
+–
+.718
+.435
+.578
+.534
+.309
+.595
+MindTuner†
+.773
+.500
+.609
+.710
+.412
+.546
+.521
+.288
+.555
+Brain-IT
+.814
+.588
+.631
+.787
+.551
+.655
+.654
+.423
+.722
+MindPrism (Ours)
+.828
+.611
+.650
+.804
+.586
+.668
+.675
+.465
+.745
+GT
+MindPrism
+Removed
+Shuffled
+Flipped
+Box overlap (IoU) with the object in the stimulus
+MindPrism
+Removed
+Shuffled
+Flipped
+Figure 4. Token residuals control where objects are drawn. Left: the predicted residual bS in the condition is removed, shuffled across
+token positions, or flipped left to right; the overall scene semantics g, the generator, and the Frequency Split Initialization stay fixed. Right:
+for ground-truth objects away from the image center, overlap (IoU) between the detected box and the true box (blue) or its left-right mirror
+(orange).
+Table 3. Component ablation and Frequency Split (FS) in an-
+other pipeline. Fine-category readouts are computed from the re-
+constructions. Variants without the Spatial Estimator use a gen-
+erator adapted to their own condition. Top: Brain-IT without and
+with our FS, for reference. Bold: best MindPrism variant.
+Low-level
+Semantic
+Fine cat.
+Variant
+PixCorr SSIM CLIP-L DINO SwAV↓mAP top-1
+Brain-IT
+.377
+.496
+.734
+.449
+.322
+.551 .655
+Brain-IT + FS
+.406
+.505
+.734
+.450
+.318
+.546 .660
+Full
+.400
+.501
+.743
+.465
+.303
+.586 .668
+w/o spatial
+.388
+.505
+.740
+.453
+.315
+.571 .655
+w/o FS
+.375
+.493
+.745
+.466
+.305
+.586 .662
+w/o both
+.358
+.494
+.742
+.451
+.317
+.580 .659
+The fine-category mAP read out from our condition rises
+by .084 and the CLIP-L of our reconstructions by .006,
+whereas Parallel changes little (+.016 and +.000). With
+its own predictions, our decoder yields a more accurate g
+than a variant trained without any category label (cosine to
+the target .591 vs. .586, p < .01). Even this label-free vari-
+ant exceeds the compared methods on all ten metrics (sup-
+plementary material), so the gains of MindPrism come from
+the decomposition and from FS (Table 3), not from category
+supervision; the hierarchy contributes a semantic condition
+that is readable at two levels and correctable from the coarse
+one.
+Token residuals govern object placement.
+In the condi-
+tion itself, bS matches the stimulus residual in direction as
+closely as regressed tokens [3] (cosine .283 vs. .282), but
+also in strength (norm ratio .98 vs. .31; supplementary ma-
+terial), and only at the correct positions: after shuffling its
+tokens, the cosine is .001. We then change only bS at test
+time and compare the boxes of the ground-truth objects de-
+tected in the reconstruction (Faster R-CNN [24]) with their
+boxes in the stimulus (Fig. 4). Removing bS halves the de-
+tected objects (63% to 32%). Rearranging bS instead keeps
+the statistics the generator was tuned on: shuffling bS keeps
+the objects (62%) but displaces them (IoU .26 to .18; .41
+to .29 among the detected objects), so the residual tokens
+7
+
+
+GT
+Low-level
+image
+Initial image
+w/o FS
+Initial image
+with FS
+Reconstruction
+w/o FS
+Reconstruction
+with FS (ours)
+Figure 5. Frequency Split Initialization keeps the decoded layout and color. Left: only the starting noise differs. Initial images are
+shown in a coarse view: the low-level latent plus the low-frequency part of the added noise, decoded. Right, top: color difference (CIELAB
+∆E) between the coarse start and the low-level image. Right, bottom: fraction of test images whose reconstruction is closer to the stimulus
+with FS than without it (4 subjects × 1,000 images; dashed line: no difference).
+carry content and their arrangement carries layout. Flipping
+bS left to right moves the objects to the mirrored position,
+which they now overlap more than the true one (.17 vs. .13).
+Initialization
+preserves
+perceptual
+correspondence.
+Fig. 5 compares the same pipeline with and without
+Frequency Split Initialization (FS). Color differences are
+measured as CIELAB ∆E [25] after a Gaussian low-pass
+filter (σ = 6 px). In the initial image, white noise paints
+colored blobs over the low-level image, which FS by
+construction leaves nearly intact (low-frequency ∆E of
+24.6 vs. 7.0). The reconstructions inherit this difference
+(Fig. 5, left).
+Without FS, they drift away from the
+low-level image: the fruits held in a hand turn into a larger
+pile, and the beach scene takes on a strong cyan cast.
+With FS, they keep its composition and colors. Over all
+test images, the reconstructions with FS are closer to the
+stimulus in structure, pixel correlation, and low-frequency
+color for 74%, 68%, and 68% of the images, while their
+semantic similarity is nearly unchanged (Table 3).
+This
+is not a blur effect: blurring the reconstructions without
+FS to the sharpness of those with FS recovers only a tenth
+of the PixCorr gain, and FS helps most often where the
+low-level image is accurate. FS removes only 6.5% of the
+noise energy, so we test whether its effect comes from the
+frequency content of the noise or from its amount (Table 4).
+Gaussian noise reduced by the same energy recovers only
+14% of the PixCorr gain of FS, whereas FS restored to
+the full energy keeps 90% of it (unrounded scores) and
+no longer lowers CLIP-L. Starting denoising later instead
+trades semantic accuracy for low-level fidelity:
+at the
+PixCorr of FS, it lowers CLIP-L and DINOv2 by .008 and
+.011. Details are in the supplementary material.
+Table 4. Frequency content or amount of noise? Start: ∆E be-
+tween the coarse start and the low-level image. Energy matched:
+Gaussian noise scaled to the energy of the FS noise (93.5%). En-
+ergy restored: FS noise scaled back to the energy of Gaussian
+noise.
+Starting noise
+Start↓PixCorr SSIM CLIP-L DINO
+Gaussian
+24.6
+.375
+.493
+.745
+.466
+Gaussian, energy matched 23.6
+.378
+.497
+.744
+.464
+FS, energy restored
+7.2
+.397
+.498
+.745
+.466
+FS (ours)
+7.0
+.400
+.501
+.743
+.465
+5. Conclusion
+We presented MindPrism for stimulus-faithful fMRI-to-
+image reconstruction. Its structured visual condition com-
+bines the overall scene semantics of the stimulus, decoded
+from coarse to fine categories, with token residuals whose
+pattern and strength are learned explicitly, so that it speci-
+fies both what the stimulus contains and where. Frequency
+Split Initialization removes only the low-frequency band of
+the noise added to the decoded low-level image and thereby
+preserves the recovered composition and color. With full
+training data, MindPrism outperforms the compared meth-
+ods on all ten reconstruction metrics and recovers the ob-
+jects of the stimulus more accurately. These results sug-
+gest that faithful reconstruction from brain activity benefits
+from conditions that describe where content appears, not
+only what it is, and from preserving the perceptual evidence
+already decoded.
+8
+
+
+6. LLM Usage Statement
+We used LLM-based assistants (ChatGPT and Claude) to
+review and debug our training, inference, analysis, and eval-
+uation code, and to check grammar and revise parts of the
+text we wrote. The authors verified all code, results, and
+text and take full responsibility for the content. In addition,
+a vision-language model, Qwen3-VL-8B [2], serves as an
+automatic judge in our evaluation and is not part of the pro-
+posed method: without seeing the stimulus, it names the
+category of each reconstruction, and given the stimulus and
+two reconstructions, it chooses the one that is closer to the
+stimulus (Sec. 4.2 and supplementary material).
+References
+[1] Emily J Allen, Ghislain St-Yves, Yihan Wu, Jesse L
+Breedlove, Jacob S Prince, Logan T Dowdle, Matthias Nau,
+Brad Caron, Franco Pestilli, Ian Charest, et al. A massive
+7t fmri dataset to bridge cognitive neuroscience and artificial
+intelligence. Nature neuroscience, 25(1):116–126, 2022. 2,
+4
+[2] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui
+Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao,
+Chunjiang Ge, et al.
+Qwen3-vl technical report.
+arXiv
+preprint arXiv:2511.21631, 2025. 5, 9, 3
+[3] Roman Beliy, Amit Zalcher, Jonathan Kogman, et al. Brain-
+it:
+Image reconstruction from fmri via brain-interaction
+transformer. In International Conference on Learning Rep-
+resentations, pages 124487–124521, 2026. 2, 3, 4, 5, 7, 1
+[4] Luca Bertinetto, Romain Mueller, Konstantinos Tertikas,
+Sina Samangooei, and Nicholas A Lord. Making better mis-
+takes: Leveraging class hierarchies with deep networks. In
+2020 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 12503–12512. IEEE, 2020.
+2
+[5] Zijiao Chen, Jiaxin Qing, Tiange Xiang, Wan Lin Yue, and
+Juan Helen Zhou. Seeing beyond the brain: Conditional dif-
+fusion model with sparse masked modeling for vision de-
+coding.
+In 2023 IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 22710–22720.
+IEEE, 2023. 2
+[6] Bowen Cheng, Ishan Misra, Alexander G Schwing, Alexan-
+der Kirillov, and Rohit Girdhar.
+Masked-attention mask
+transformer for universal image segmentation.
+In 2022
+IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), pages 1280–1289. IEEE, 2022. 5, 3
+[7] Mehdi Cherti, Romain Beaumont, Ross Wightman, Mitchell
+Wortsman, Gabriel Ilharco, Cade Gordon, Christoph Schuh-
+mann, Ludwig Schmidt, and Jenia Jitsev.
+Reproducible
+scaling laws for contrastive language-image learning.
+In
+2023 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 2818–2829. IEEE, 2023. 3
+[8] Jooyoung Choi, Sungwon Kim, Yonghyun Jeong, Youngjune
+Gwon, and Sungroh Yoon. Ilvr: Conditioning method for
+denoising diffusion probabilistic models. In 2021 IEEE/CVF
+International Conference on Computer Vision (ICCV), 2021.
+3
+[9] Yuqin Dai, Zhouheng Yao, Chunfeng Song, Qihao Zheng,
+Weijian Mai, Kunyu Peng, Shuai Lu, Wanli Ouyang, Jian
+Yang, and Jiamin Wu.
+Mindaligner: Explicit brain func-
+tional alignment for cross-subject visual decoding from lim-
+ited fmri data. arXiv preprint arXiv:2502.05034, 2025. 2
+[10] Yunhao Ge, Jie Ren, Andrew Gallagher, Yuxiao Wang,
+Ming-Hsuan Yang, Hartwig Adam, Laurent Itti, Balaji Lak-
+shminarayanan, and Jiaping Zhao.
+Improving zero-shot
+generalization and robustness of multi-modal models.
+In
+2023 IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition (CVPR), pages 11093–11101. IEEE, 2023.
+2
+[11] Zixuan Gong, Qi Zhang, Guangyin Bao, Lei Zhu, Rong-
+tao Xu, Ke Liu, Liang Hu, and Duoqian Miao. Mindtuner:
+Cross-subject visual decoding with visual fingerprint and se-
+mantic correction. In Proceedings of the AAAI conference on
+artificial intelligence, pages 14247–14255, 2025. 2
+[12] Jingyang Huo, Yikai Wang, Yun Wang, Xuelin Qian, Chong
+Li, Yanwei Fu, and Jianfeng Feng. Neuropictor: Refining
+fmri-to-image reconstruction via multi-individual pretrain-
+ing and multi-level modulation. In European Conference on
+Computer Vision, pages 56–73. Springer, 2024. 2
+[13] Tero Karras, Miika Aittala, Timo Aila, and Samuli Laine.
+Elucidating the design space of diffusion-based generative
+models. Advances in neural information processing systems,
+35:26565–26577, 2022. 5
+[14] Hyeongjun Kwon, Jinhyun Jang, Jin Kim, Kwonyoung Kim,
+and Kwanghoon Sohn. Improving visual recognition with
+hyperbolical visual hierarchy mapping. In 2024 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition
+(CVPR), pages 17364–17374. IEEE, 2024. 2
+[15] Shanchuan Lin, Bingchen Liu, Jiashi Li, and Xiao Yang.
+Common diffusion noise schedules and sample steps are
+flawed. In 2024 IEEE/CVF Winter Conference on Applica-
+tions of Computer Vision (WACV), pages 5392–5399. IEEE,
+2024. 3
+[16] Tsung-Yi Lin, Michael Maire, Serge Belongie, James Hays,
+Pietro Perona, Deva Ramanan, Piotr Doll´ar, and C Lawrence
+Zitnick. Microsoft coco: Common objects in context. In
+European conference on computer vision, pages 740–755.
+Springer, 2014. 5
+[17] Chenlin Meng, Yutong He, Yang Song, Jiaming Song, Jia-
+jun Wu, Jun-Yan Zhu, and Stefano Ermon. SDEdit: Guided
+image synthesis and editing with stochastic differential equa-
+tions. In International Conference on Learning Representa-
+tions, 2022. 2, 3
+[18] Maxime Oquab, Timoth´ee Darcet, Th´eo Moutakanni, Huy
+Vo, Marc Szafraniec, Vasil Khalidov, Pierre Fernandez,
+Daniel Haziza, Francisco Massa, Alaaeldin El-Nouby, et al.
+Dinov2: Learning robust visual features without supervision.
+arXiv preprint arXiv:2304.07193, 2023. 5
+[19] Furkan Ozcelik and Rufin VanRullen. Natural scene recon-
+struction from fmri signals using generative latent diffusion.
+Scientific Reports, 13(1):15666, 2023. 2, 3
+[20] Ruijie Quan, Wenguan Wang, Zhibo Tian, Fan Ma, and Yi
+Yang. Psychometry: An omnifit model for image reconstruc-
+tion from human brain activity. In 2024 IEEE/CVF Confer-
+9
+
+
+ence on Computer Vision and Pattern Recognition (CVPR),
+pages 233–243. IEEE, 2024. 2
+[21] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya
+Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry,
+Amanda Askell, Pamela Mishkin, Jack Clark, et al. Learning
+transferable visual models from natural language supervi-
+sion. In International conference on machine learning, pages
+8748–8763. PmLR, 2021. 3
+[22] Aditya Ramesh, Prafulla Dhariwal, Alex Nichol, Casey Chu,
+and Mark Chen. Hierarchical text-conditional image gen-
+eration with clip latents. arXiv preprint arXiv:2204.06125,
+2022. 4
+[23] Yongming Rao, Wenliang Zhao, Guangyi Chen, Yansong
+Tang, Zheng Zhu, Guan Huang, Jie Zhou, and Jiwen Lu.
+Denseclip: Language-guided dense prediction with context-
+aware prompting. In 2022 IEEE/CVF conference on com-
+puter vision and pattern recognition (CVPR), pages 18061–
+18070. IEEE, 2022. 2
+[24] Shaoqing Ren, Kaiming He, Ross Girshick, and Jian Sun.
+Faster r-cnn: Towards real-time object detection with region
+proposal networks. IEEE transactions on pattern analysis
+and machine intelligence, 39(6):1137–1149, 2016. 7, 3
+[25] Alan R Robertson. The cie 1976 color-difference formulae.
+Color Research & Application, 2(1):7–11, 1977. 8
+[26] Robin Rombach, Andreas Blattmann, Dominik Lorenz,
+Patrick Esser, and Bj¨orn Ommer. High-resolution image syn-
+thesis with latent diffusion models. In 2022 IEEE/CVF con-
+ference on computer vision and pattern recognition (CVPR),
+pages 10674–10685. ieee, 2022. 2
+[27] Paul Scotti, Atmadeep Banerjee, Jimmie Goode, Stepan Sha-
+balin, Alex Nguyen, Aidan Dempster, Nathalie Verlinde,
+Elad Yundler, David Weisberg, Kenneth Norman, et al. Re-
+constructing the mind’s eye: fmri-to-image with contrastive
+learning and diffusion priors. Advances in Neural Informa-
+tion Processing Systems, 36:24705–24728, 2023. 2
+[28] Paul S Scotti, Mihir Tripathy, Cesar Kadir Torrico Vil-
+lanueva, Reese Kneeland, Tong Chen, Ashutosh Narang,
+Charan Santhirasegaran, Jonathan Xu, Thomas Naselaris,
+Kenneth A Norman, et al. Mindeye2: Shared-subject mod-
+els enable fmri-to-image with 1 hour of data. arXiv preprint
+arXiv:2403.11207, 2024. 2, 4, 5
+[29] Yu Takagi and Shinji Nishimoto. High-resolution image re-
+construction with latent diffusion models from human brain
+activity. In 2023 IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 14453–14463.
+IEEE, 2023. 2
+[30] Dmitry Ulyanov, Andrea Vedaldi, and Victor Lempitsky.
+Deep image prior. In 2018 IEEE/CVF Conference on Com-
+puter Vision and Pattern Recognition, pages 9446–9454.
+IEEE, 2018. 4
+[31] Shizun Wang, Songhua Liu, Zhenxiong Tan, and Xinchao
+Wang. Mindbridge: A cross-subject brain decoding frame-
+work.
+In 2024 IEEE/CVF Conference on Computer Vi-
+sion and Pattern Recognition (CVPR), pages 11333–11342.
+IEEE, 2024. 2
+[32] Tianxing Wu, Chenyang Si, Yuming Jiang, Ziqi Huang, and
+Ziwei Liu. Freeinit: Bridging initialization gap in video dif-
+fusion models. In European conference on computer vision,
+pages 378–394. Springer, 2024. 3
+[33] Xingqian Xu, Zhangyang Wang, Gong Zhang, Kai Wang,
+and Humphrey Shi. Versatile diffusion: Text, images and
+variations all in one diffusion model.
+In Proceedings of
+the IEEE/CVF international conference on computer vision,
+pages 7754–7765, 2023. 2
+[34] Hu Ye, Jun Zhang, Sibo Liu, Xiao Han, and Wei Yang. Ip-
+adapter: Text compatible image prompt adapter for text-to-
+image diffusion models. arXiv preprint arXiv:2308.06721,
+2023. 2
+[35] Nadav Z. Cohen, Ofir Abramovich, and Ariel Shamir.
+Colorful-noise: Training-free low-frequency noise manipu-
+lation for color-based conditional image generation. In Pro-
+ceedings of the Special Interest Group on Computer Graph-
+ics and Interactive Techniques Conference Conference Pa-
+pers, pages 1–11, 2026. 3
+[36] Lvmin Zhang, Anyi Rao, and Maneesh Agrawala. Adding
+conditional control to text-to-image diffusion models.
+In
+2023 IEEE/CVF International Conference on Computer Vi-
+sion (ICCV), pages 3813–3824. IEEE, 2023. 2
+[37] Xu Zhang, Ruijie Quan, Wenguan Wang, and Yi Yang. Mov-
+ing beyond diffusion: Hierarchy-to-hierarchy autoregression
+for fmri-to-image reconstruction.
+In International Con-
+ference on Learning Representations, pages 68490–68515,
+2026. 2
+10
+
+
+MindPrism: Faithful fMRI-to-Image Reconstruction through Structured
+Conditioning and Initialization
+Supplementary Material
+Table 5. Training data per subject. Sessions completed, input
+dimension Vs, unique training images, and training trials, before
+the 1,329 validation image identities are removed. Subjects 1, 2,
+5, and 7 are evaluated.
+Subject
+Sessions
+Vs
+Images
+Trials
+1
+40
+39,548
+9,000
+27,000
+2
+40
+39,548
+9,000
+27,000
+3
+32
+39,548
+8,481
+21,629
+4
+30
+39,548
+8,302
+20,312
+5
+40
+39,548
+9,000
+27,000
+6
+32
+39,198
+8,481
+21,629
+7
+40
+39,548
+9,000
+27,000
+8
+30
+39,511
+8,302
+20,312
+7. Data and Preprocessing
+We use single-trial responses preprocessed as in the Brain-
+IT pipeline [3], z-scored per subject. Table 5 lists the num-
+ber of scan sessions, input dimensions Vs, training images,
+and training trials of each subject. Subjects 1, 2, 5, and 7
+completed all 40 sessions and viewed each of their 9,000
+training images three times; subjects 3, 4, 6, and 8 com-
+pleted fewer sessions and contribute only to training. Over
+the eight subjects, the training set contains 69,566 unique
+images and 191,882 trials. The 1,329 image identities of
+the subject-1 validation set are excluded from supervised
+fitting, which leaves 68,237 unique training images; this
+validation set is used for checkpoint selection and for the
+choice of τ. The 1,000 test images are shared by all sub-
+jects, and their responses are averaged over the three pre-
+sentations. They are excluded from the training data of all
+eight subjects, and the unlabeled COCO images used for
+the synthetic fMRI do not overlap with the NSD stimuli.
+The reference µ, the class prototypes, the category target
+classifiers, and the evaluation readouts are computed from
+training images only. During training, each real sample is
+the mean of a random non-empty subset of the trials of its
+image.
+As in prior work [3], training additionally uses syn-
+thetic fMRI responses that the Brain-IT encoder predicts
+for 123,178 unlabeled COCO images for all eight subjects.
+Each batch of 256 samples contains 12 real and 20 synthetic
+samples per subject. In the one-hour setting, each evaluated
+subject contributes only its first scan session (Table 1, bot-
+tom).
+8. Implementation Details
+The code for training, reconstruction, and evaluation with
+the ten metrics is included in the supplementary material.
+Category targets.
+The category targets qc and qf are soft
+presence probabilities of the 12 COCO supercategories and
+the 80 COCO categories; they are the targets of the two
+classification heads. Since the 123,178 unlabeled COCO
+images of the synthetic fMRI have no annotations, we ob-
+tain the targets of every image from the image itself: two
+multi-label logistic classifiers read the token mean of its
+CLIP features. The classifiers are trained on the labeled
+training images with crop-aware COCO presence labels (a
+category is present when at least 50% of one of its objects
+lies within the NSD crop and covers at least 0.2% of it; a
+category whose objects only partly fall inside the crop is left
+out) and are temperature-calibrated. To ensure that the tar-
+gets of the training images are not fitted to their own labels,
+we use five-fold cross-fitting: each labeled training image
+receives the prediction of the classifier trained without it,
+and all other images (the unlabeled COCO images and the
+test images) receive the mean of the five classifiers. Test
+images are never used to fit the classifiers. In the test-time
+interventions of Sec. 4.4, the coarse-category target proba-
+bilities of Fig. 8 are these targets of the test stimulus.
+Coarse prototypes.
+For each supercategory k, the proto-
+type Mk is the qc,k-weighted mean of the centered target
+Z over the NSD training images and the unlabeled COCO
+images; the test images are excluded. The coarse target of
+an image is Tc = P
+k ˜qc,kMk, where ˜qc is qc normalized to
+sum to one.
+Teacher forcing and selection.
+In the first half of the 120
+training epochs, the coarse inputs of the Fine Estimator
+(pc and Rc) and the fine probabilities that guide its token
+head are replaced by their targets with a probability that de-
+creases linearly from 1 to 0; afterwards, the model always
+uses its own (detached) predictions, as at test time. On the
+validation set, we select the classification heads with the
+lowest binary cross-entropy, the token heads with the high-
+est cosine similarity to their targets, and the temperatures
+of the category probabilities with the lowest binary cross-
+entropy.
+1
+
+
+Optimization.
+Our implementation uses PyTorch and a
+single NVIDIA B200 GPU. The residual MLP blocks use
+dropout 0.3. The coarse-to-fine decoder is trained for 120
+epochs using AdamW (learning rate 3 × 10−4, weight de-
+cay 0.05, λcos = 0.1). The Spatial Estimator is initialized
+from the trunk of this decoder and trained for 40 epochs
+(learning rates 10−4 for the trunk and 3 × 10−4 for the
+token head). Both stages use batches of 256 samples bal-
+anced across subjects. With the decoders frozen, the denois-
+ing network is fine-tuned for five epochs on coarse-to-fine
+conditions and four epochs on the full condition (AdamW,
+learning rate 10−5, batch size 64). MindPrism and Brain-IT
+use the same low-level branch.
+Variants without the Spatial Estimator.
+The variants
+without the Spatial Estimator in Table 3 condition the gen-
+erator on the token arrays of the Semantic Encoder branch,
+and use a generator fine-tuned on this condition with the
+same recipe. Their token residual is the weak one that a
+squared-error objective leaves (Sec. 14).
+9. Baselines
+All methods are evaluated with one evaluator on the same
+test images, with one reconstruction per stimulus. Mind-
+Eye2: released checkpoints of each subject, for the full-
+data and the one-hour setting. Brain-IT: the model is re-
+trained with the official code and data, including the syn-
+thetic fMRI of the 123,178 unlabeled COCO images. Neu-
+roPictor: reconstructions released by its authors, which
+cover 982 of the 1,000 test images; restricted to these 982
+images, the values of the other methods in Table 1 change
+by at most .001. MindTuner has no public code; our re-
+implementation does not reach its published numbers (Ta-
+ble 6), so its rows are a lower bound.
+Table 6 compares our evaluation with the published num-
+bers. For the methods evaluated from released models, re-
+leased reconstructions, or the official code, the two-way
+identification, EfficientNet, and SwAV metrics agree within
+.007 (.012 for the SwAV distance of MindEye2). PixCorr
+agrees within .009, and SSIM is higher in our evaluation for
+every method. MindPrism starts from the same low-level
+images as our Brain-IT rows, so the low-level branch en-
+ters both methods under identical conditions. The results
+of MindPrism in Table 1 are also better than the published
+numbers of every compared method on all eight metrics.
+One-hour setting.
+We retrain MindPrism and Brain-IT
+(official code) in a one-hour setting: the four evaluated sub-
+jects are reduced to their first scan session at the same time,
+including the Brain-IT encoder that produces the synthetic
+fMRI and the low-level branch. The Brain-IT and Mind-
+Prism rows thus share one protocol and are compared with
+Table 6. Published numbers and our evaluation (full data, mean
+over subjects 1, 2, 5, and 7). Pub.: as reported in the respective
+paper. Ours: Table 1. †Our re-implementation.
+Method
+Pix. SSIM Al(2) Al(5) Inc. CLIP Eff. SwAV
+MindEye2
+Pub. .322
+.431 .961 .986 .954 .930 .619
+.344
+Ours .329
+.463 .965 .986 .952 .923 .624
+.356
+NeuroPictor Pub. .229
+.375 .965 .984 .945 .933 .639
+.350
+Ours .233
+.408 .965 .983 .949 .929 .636
+.349
+MindTuner† Pub. .322
+.421 .958 .988 .956 .938 .612
+.340
+Ours .316
+.466 .948 .980 .940 .908 .665
+.386
+Brain-IT
+Pub. .386
+.486 .984 .995 .973 .964 .564
+.320
+Ours .377
+.496 .988 .995 .975 .963 .564
+.322
+each other. MindEye2 (released one-hour checkpoints) and
+our MindTuner re-implementation instead adapt a model
+pretrained on the full data of the other seven subjects, as do
+the published one-hour results of Brain-IT (PixCorr .331,
+CLIP 93.0%); this is a less strict setting, so absolute num-
+bers are not comparable across the two protocols.
+10. Evaluation Details
+Category readouts.
+The readouts of Table 2 are multi-
+label logistic regressions trained on the token-mean CLIP
+features of the training stimuli with COCO presence labels;
+a supercategory is present if any of its categories is present.
+They are applied to the predicted condition of each method
+and to the CLIP embedding of its reconstruction. mAP av-
+erages the average precision over categories, and fine top-1
+is the fraction of images whose top-ranked fine category is
+the largest object of the stimulus. The classifiers have one
+setting, the strength of their L2 regularization. We evalu-
+ate six strengths, and at each of them MindPrism has the
+highest coarse and fine mAP from the condition and from
+the reconstruction; Table 2 shows each method at its best
+strength.
+Conditions of the compared methods.
+The condition
+readouts of Table 2 and the token similarity in Fig. 1 use
+the tokens that the generator of each method receives. For
+Brain-IT, these are the outputs of its predictor after the sec-
+ond training stage, which is trained jointly with the gen-
+erator and leaves the CLIP space. The token residuals in
+Sec. 4.4 are instead compared with its first-stage predictor,
+which regresses the CLIP tokens, so that a weak residual is
+not confused with this change of representation. These first-
+stage tokens agree with the residual of the stimulus as well
+as ours (cosine .282), but their residual is weak (strength
+.31, token similarity .49, against .15 for the stimulus), as
+with the squared error in Table 12; their readouts remain
+below MindPrism (coarse mAP .825, fine mAP .599). After
+the second stage, the agreement is .220 and the strength .35.
+2
+
+
+Table 7. Caption-based evaluation. Similarity between recon-
+structions and the human captions of the stimuli (CLIP ViT-L/14),
+mean over subjects 1, 2, 5, and 7. Stimulus: the stimuli them-
+selves. †Our re-implementation. ‡982 images.
+Method
+Caption sim.↑
+Caption two-way↑
+MindEye2
+.218
+.950
+NeuroPictor‡
+.220
+.956
+MindTuner†
+.207
+.940
+Brain-IT
+.229
+.976
+MindPrism (Ours)
+.232
+.981
+Stimulus
+.289
+.999
+Examples and numbers in Fig. 1.
+The examples of Fig. 1
+are test images chosen for illustration. Its middle row re-
+ports the token similarity of Table 12, the mean pairwise
+cosine between the tokens of a condition over the test im-
+ages: .15 for the stimulus, .74 for the regressed condition
+tokens [3], and .11 for MindPrism. The fine errors of its top
+row are analyzed in Sec. 15.
+Object detection.
+We use Mask2Former [6] trained for
+COCO panoptic segmentation and keep detections with a
+score of at least .5. The reference objects of a stimulus
+are its COCO categories with an instance covering at least
+1% of the image. Recall is the fraction of reference cat-
+egories detected in the reconstruction, and mAP ranks the
+categories by their highest detection score, without a thresh-
+old. In Table 2, detection is evaluated on the test images
+available for every method.
+Caption-based evaluation.
+The readouts, the detector,
+and the category question of the vision-language model rely
+on category lists, and the first two on the COCO categories
+that also supervise our decoder. As a measure without a cat-
+egory list, we compare each reconstruction with the five hu-
+man COCO captions of its stimulus, which are not used in
+training, in the embedding space of the OpenAI CLIP ViT-
+L/14 encoders, which differs from the OpenCLIP space of
+our condition. Caption similarity is the comparison between
+the reconstruction and the caption embedding of its own
+stimulus, and caption two-way identification is the fraction
+of other test stimuli whose captions are less similar to it
+(chance .5). MindPrism is highest in both measures (Ta-
+ble 7); the 95% confidence intervals of its differences to ev-
+ery other method exclude zero (against Brain-IT, two-way
++.005 [.002, .007]).
+Vision-language judge.
+Without seeing the stimulus,
+Qwen3-VL-8B [2] assigns each reconstruction to one of
+38 semantic groups or to “other”; the answer is correct if
+Table 8.
+Pairwise judgments of the vision-language model.
+Probability that the MindPrism reconstruction is judged closer to
+the stimulus than that of the other method (chance: .5), mean over
+both presentation orders and over subjects 1, 2, 5, and 7, with 95%
+bootstrap confidence intervals. †Our re-implementation. ‡982 im-
+ages.
+MindPrism vs.
+Full data
+One hour
+MindEye2
+.775 [.765, .785]
+.711 [.699, .722]
+NeuroPictor‡
+.736 [.725, .748]
+–
+MindTuner†
+.835 [.826, .844]
+.793 [.783, .803]
+Brain-IT
+.556 [.544, .568]
+.566 [.554, .578]
+the stimulus supports this group, and unparseable or low-
+confidence answers count as wrong. For the pairwise judg-
+ments, the model sees the stimulus and two reconstructions
+and chooses the closer one; every pair is shown in both or-
+ders and the two probabilities are averaged, so that a pref-
+erence for one position cancels out. MindPrism is preferred
+over every compared method in both data settings (Table 8).
+Faster R-CNN analyses.
+The analyses of Sec. 4.4 use the
+torchvision Faster R-CNN [24] trained on COCO. The de-
+tection F1 in Table 14 compares the categories detected in
+a reconstruction with those of the stimulus. For the residual
+interventions (Fig. 4, Table 16), each category of the stimu-
+lus is represented by its largest visible instance covering at
+least 1% of the image. An object counts as found if a box
+of its category is detected, and as off-center if the center of
+its box lies at least 12% of the image width left or right of
+the image center (3,688 objects, 1,944 of them off-center).
+Statistics.
+For each test image, metrics are averaged over
+the four subjects. Differences are tested with a two-sided
+paired bootstrap over test images, with Holm correction
+within each family of comparisons.
+One reconstruction
+is generated per stimulus; the range over three generation
+seeds of MindPrism is at most .006 on every metric and
+smaller than the difference to the next best method in Ta-
+ble 1, and FS improves PixCorr and SSIM for each seed.
+11. Results per Subject
+Table 9 lists the full-data results of Table 1 for each evalu-
+ated subject. MindPrism is better than Brain-IT in PixCorr,
+SSIM, CLIP two-way identification, EfficientNet, SwAV,
+and CLIP-L in every subject.
+12. AlexNet Metrics with One Hour of Data
+With one hour of data, MindPrism is below Brain-IT on
+AlexNet(2) and AlexNet(5) and higher on the other eight
+metrics (Table 1). Table 10 relates the two metrics to the
+3
+
+
+Table 9. Results per evaluated subject (full training data, 1,000 test images each).
+Subject
+Method
+PixCorr↑
+SSIM↑
+Alex(2)↑
+Alex(5)↑
+Inc.↑
+CLIP↑
+Eff.↓
+SwAV↓
+CLIP-L↑
+DINO↑
+1
+Brain-IT
+.439
+.504
+.998
+.998
+.984
+.969
+.545
+.301
+.741
+.465
+MindPrism
+.453
+.510
+.997
+.998
+.984
+.976
+.527
+.292
+.751
+.484
+2
+Brain-IT
+.396
+.500
+.996
+.998
+.976
+.965
+.552
+.313
+.733
+.461
+MindPrism
+.417
+.506
+.993
+.997
+.977
+.966
+.545
+.303
+.741
+.457
+5
+Brain-IT
+.334
+.491
+.980
+.993
+.971
+.965
+.571
+.331
+.736
+.443
+MindPrism
+.369
+.496
+.985
+.996
+.983
+.977
+.532
+.297
+.749
+.481
+7
+Brain-IT
+.337
+.489
+.978
+.991
+.967
+.953
+.588
+.343
+.724
+.430
+MindPrism
+.360
+.494
+.983
+.994
+.971
+.962
+.567
+.321
+.730
+.438
+components of MindPrism. FS is not the cause: with ei-
+ther amount of data, the Gaussian start leaves both metrics
+nearly unchanged and lowers only PixCorr and SSIM. The
+token residual is: with full data, removing the Spatial Es-
+timator lowers AlexNet(2) from .990 to .983, below Brain-
+IT, and with one hour of data the direction of the predicted
+residual agrees much less with that of the stimulus (.185 in-
+stead of .283), while its strength stays at that of the stimulus.
+Weakening the residual at test time lowers the AlexNet met-
+rics further (AlexNet(2) .902 at half strength and .778 with-
+out it) and CLIP-L much less (.651 to .615 without it), so
+the residual still carries local detail of the stimulus, only less
+of it. Since the generator was adapted to the full-strength
+residual, these test-time variants show the direction of the
+effect rather than the best trade-off. Both methods use the
+same low-level image.
+13. Averaging the Spatial Estimators
+MindPrism averages five Spatial Estimators that differ only
+in the training seed. Each is applied with four Monte Carlo
+dropout passes, and the 20 predictions of bS are averaged and
+rescaled to their mean norm, since averaging alone would
+shrink the components on which they disagree. The condi-
+tion statistics in the main text (agreement .283, strength .98)
+refer to this average; a single estimator gives .268 and .98
+(Table 12). Here we test whether the gains of MindPrism
+depend on this averaging.
+Single estimator.
+We replace the average with the sin-
+gle estimator that is best on the validation set, applied once
+without dropout, and fine-tune a generator on its condition
+with the recipe of the main model. With this single estima-
+tor, MindPrism still exceeds Brain-IT on all ten metrics, as
+with the average (Table 11; CLIP-L gain .0081 vs. .0094),
+and the vision-language model recognizes about as many
+of its reconstructions (76.1% vs. 76.5% with the average,
+p = .74; Brain-IT 73.6%). The five estimators are nearly
+equally accurate, and the one that is best on the validation
+set is also best on the test set, so this result does not rest on
+1
+2
+3
+4
+5
+Number of averaged spatial estimators K
+0.27
+0.28
+0.29
+0.30
+cos(S, S)
+Validation
+Test
+Figure 6. Accuracy of bS versus the number of averaged Spatial
+Estimators K (subject 1). For each K, every subset of K of the
+five estimators is averaged with the rule of the main model; mark-
+ers show the mean over subsets and bars their range.
+a favorable seed. Averaging itself adds significant gains in
+AlexNet(2) and SwAV; the choice between the single esti-
+mator and the average was made on the validation set before
+testing, where the average was better on three of the eight
+standard metrics.
+Number of estimators.
+Fig. 6 averages every subset of K
+of the five estimators on subject 1. The cosine between bS
+and S rises with K and levels off at four to five, on both the
+validation (.271 to .282) and the test set (.291 to .302); every
+single estimator is below the average of five (p < .001).
+Cost.
+Computing the condition, including the 20 passes
+of the estimators, takes about 4 ms per image, under 2% of
+the time of the generator.
+14. Loss of the Spatial Estimator
+Eq. (6) supervises the direction and the strength of the to-
+ken residual separately. Table 12 compares it with a squared
+4
+
+
+Table 10. AlexNet metrics and the token residual. Mean over subjects 1, 2, 5, and 7 on 1,000 test images. Agreement and strength:
+cosine and norm ratio between the predicted residual bS and that of the stimulus. Full-data rows are the ablation of Table 3. One-hour
+MindPrism rows use the same generator and seeds and differ only in the start or in the scale of bS at test time.
+Data
+Model
+Agreement
+Strength
+PixCorr↑
+SSIM↑
+Alex(2)↑
+Alex(5)↑
+CLIP-L↑
+Full data
+MindPrism
+.283
+.98
+.400
+.501
+.990
+.996
+.743
+Gaussian start (w/o FS)
+.283
+.98
+.375
+.493
+.990
+.996
+.745
+w/o Spatial Estimator
+.252
+.31
+.388
+.505
+.983
+.994
+.740
+Brain-IT
+.221
+.35
+.377
+.496
+.988
+.995
+.734
+One hour
+MindPrism
+.185
+.99
+.285
+.483
+.931
+.963
+.651
+Gaussian start (w/o FS)
+.185
+.99
+.257
+.470
+.932
+.961
+.652
+residual ×0.5
+.185
+.49
+.288
+.492
+.902
+.948
+.648
+residual ×0
+–
+.00
+.277
+.509
+.778
+.834
+.615
+Brain-IT
+.123
+.36
+.263
+.457
+.959
+.970
+.633
+Table 11. One versus five Spatial Estimators. Mean over subjects 1, 2, 5, and 7 on 1,000 test images. The single estimator is the one
+that is best on the validation set; its generator is fine-tuned on its own condition with the recipe of the main model. Bold: best value at the
+shown precision.
+Method
+PixCorr↑
+SSIM↑
+Alex(2)↑
+Alex(5)↑
+Inc.↑
+CLIP↑
+Eff.↓
+SwAV↓
+CLIP-L↑
+DINO↑
+Brain-IT
+.377
+.496
+.988
+.995
+.975
+.963
+.564
+.322
+.734
+.449
+MindPrism, one estimator
+.398
+.503
+.989
+.996
+.979
+.970
+.545
+.305
+.742
+.466
+MindPrism, average of five
+.400
+.501
+.990
+.996
+.979
+.970
+.543
+.303
+.743
+.465
+error between bS and S, the squared error combined with a
+cosine term as in Eq. (2), and the cosine term alone. Only
+the training loss differs; each loss trains one Spatial Esti-
+mator as in the main model, used alone, so the last row of
+Table 12 is the single-estimator model of Table 11.
+Condition.
+All four losses recover the direction of the
+residual equally well (cosine .266–.269) but differ in its
+strength. With a squared error, with or without the cosine
+term, the predicted residual has only a third of the strength
+of the residual of the stimulus, and its tokens become similar
+to one another (token similarity .473–.488, against .15 for
+the stimulus), as for the regressed tokens [3] (strength .31,
+token similarity .49; Sec. 10); with the cosine term alone,
+the residual is weaker still. Only the loss of Eq. (6) brings
+the strength and the token similarity close to those of the
+stimulus (.98 and .11). A second training seed gives the
+same pattern.
+Reconstructions.
+For each alternative loss, we re-tune
+the generator on the resulting condition with the recipe
+of the main model and reconstruct the test images of the
+four subjects.
+The loss of Eq. (6) is significantly better
+than the squared error on five of the eight standard met-
+rics (PixCorr, SSIM, AlexNet(2), AlexNet(5), and SwAV),
+than the squared error with the cosine term on three (SSIM,
+AlexNet(5), and SwAV), and than the cosine term alone on
+two (SSIM and SwAV), and worse on none. Even a gener-
+ator re-tuned to a weaker residual thus follows the stimulus
+less closely. With each alternative loss, MindPrism still ex-
+ceeds Brain-IT significantly on five or six of the eight stan-
+dard metrics and in CLIP-L (+.007 to +.009) and is worse
+on none; with the loss of Eq. (6), it does so on seven (Ta-
+ble 11).
+15. Coarse and Fine Categories: Errors and
+CLIP Space
+The coarse-to-fine decoder follows two observations.
+Fine errors remain within the correct coarse category.
+We apply the fine readout of Table 2 to the conditions pre-
+dicted from fMRI by two methods without a category hi-
+erarchy, MindEye2 and Brain-IT. When the top-ranked fine
+category is wrong, it still belongs to a coarse category of
+the stimulus in 61% and 60% of the cases, against 13%
+and 12% for a wrong category drawn at random with the
+method’s own frequencies of top-ranked categories (mean
+over the four subjects).
+Fine categories cluster within their coarse category.
+Figure 7 shows the CLIP features of stimuli. Images of
+the same coarse category lie together, and inside this region
+each fine category forms its own cluster. Among the train-
+ing stimuli of subject 1, each assigned to the category of its
+largest annotated object, the nearest neighbor of an image
+5
+
+
+Table 12. Loss of the Spatial Estimator. Squared error + cosine: the form of Eq. (2). One estimator per loss, used alone (the last row is
+the one-estimator model of Table 11); mean over subjects 1, 2, 5, and 7 on 1,000 test images. Agree: agreement cosine between bS and S;
+strength: ∥bS∥/∥S∥; Tok sim.: token similarity, mean pairwise cosine between the tokens of bC −µ (.15 for the stimulus). Reconstructions
+use a generator re-tuned to each condition.
+Condition
+Reconstruction
+Loss
+Agree Strength Tok sim. PixCorr↑SSIM↑Alex(2)↑Alex(5)↑Inc.↑CLIP↑Eff.↓SwAV↓CLIP-L↑DINO↑
+Squared error
+.266
+.324
+.488
+.394
+.500
+.986
+.995 .976
+.970 .548
+.309
+.742
+.462
+Squared error + cosine
+.268
+.334
+.473
+.397
+.499
+.987
+.995 .979
+.969 .548
+.308
+.741
+.463
+Cosine only
+.269
+.234
+.626
+.398
+.502
+.987
+.996 .978
+.970 .548
+.310
+.743
+.465
+Cosine + log-norm (ours) .268
+.982
+.114
+.398
+.503
+.989
+.996 .979
+.970 .545
+.305
+.742
+.466
+Coarse 12 Semantic Categories in CLIP Space
+Fine Semantic Categories Among Coarse Category
+Figure 7. Coarse and fine categories in the CLIP space. UMAP
+of the token-mean CLIP features of the stimuli whose objects all
+belong to one coarse category, colored by the largest object. Left:
+coarse categories. Right: fine categories in the animal region.
+has the same coarse category in 75% of the cases (29% ex-
+pected from the label frequencies), and among the images
+of its coarse category the nearest neighbor has the same fine
+category in 75% (19% expected).
+16. Coarse-to-Fine Hierarchy: Additional Re-
+sults
+Role of the hierarchy.
+The coarse-to-fine decoder is not
+the primary source of improvements in the average recon-
+struction metrics: the gains of MindPrism over the com-
+pared methods come from the decomposition of the con-
+dition and from FS (Table 3), and they remain when g is
+decoded without any category label (below). What the hier-
+archy adds is an explicit semantic decision: g is built from
+predicted coarse and fine category probabilities, which can
+be read before generation, and a corrected coarse decision
+is carried to the fine categories, to g, and to the image. The
+following results test these properties.
+Decoders.
+The four decoders of g in Fig. 8 share the Se-
+mantic Encoder architecture, data, schedule, teacher forc-
+ing, and selection rules, and differ only in how categories
+enter the prediction of g. Direct predicts Z with one token
+head from h and has no category losses. Fine only adds the
+embedding of the predicted fine probabilities to the input of
+this token head. Parallel predicts Tc from h and the coarse
+probabilities, and Z −Tc from h and the fine probabilities,
+with both classification heads reading h only. All decoders
+except Direct are trained with the same category losses, and
+the Spatial Estimator, generator, and initialization are those
+of MindPrism.
+Own predictions.
+With their own predictions (Fig. 8a),
+the three decoders that take category decisions as input pre-
+dict g more accurately than Direct (cosine to the target .590–
+.591 vs. .586, for both training seeds) and learn it faster:
+in both seeds, they reach the best validation cosine of Di-
+rect within 25–36 of the 120 training epochs, whereas Di-
+rect needs 92–104. The final reconstructions of the four
+decoders are comparable (Table 13; all ten metrics within
+.006 of each other). Each decoder, including Direct, which
+is trained without any category label, exceeds Brain-IT, the
+strongest of the compared methods, on all ten metrics, so the
+gains of MindPrism over the compared methods do not de-
+pend on category supervision. In all four models, the Spatial
+Estimator starts from the encoder of our semantic decoder,
+which is trained with category labels. Retrained from the
+encoder of Direct instead, so that no category label enters
+the condition at all, it still yields reconstructions that do not
+differ from ours on any of the eight standard metrics or in
+CLIP-L (one estimator each, same generator).
+Effect of the coarse category answers on the reconstruc-
+tion.
+Table 14 quantifies the change of the reconstructions
+when the coarse probabilities are replaced with the coarse
+targets of the stimulus (Sec. 4.4). In the condition, the gain
+in fine mAP grows with the number of answers (Fig. 8b;
+with all twelve, +.084 for ours and +.016 for Parallel). A
+single answer is one yes/no question about the coarse cat-
+egory of which the model is least certain, such as an ob-
+server could answer; with it, our reconstructions improve
+6
+
+
+(a)
+Accuracy of
+semantic condition
+(b)
+Ground-truth coarse answers given
+Parallel
++answers
+(c)
+GT
+Parallel
+Ours
+Ours
++answers
+Cosine similarity
+Fine category mAP
+Coarse answers given
+Figure 8. Role of the coarse-to-fine hierarchy. Only the decoder of g differs: Direct (no categories), Fine only (fine categories), Parallel
+(coarse and fine categories predicted independently), and ours (Fine Estimator conditioned on the coarse prediction). (a) Cosine between
+the predicted and the target g; asterisks: higher than Direct (∗p < .05, ∗∗p < .01). (b, c) Only coarse answers given, i.e., the coarse
+probabilities pc replaced with the coarse targets of the stimulus: (b) fine-category mAP of the condition µ + g versus the number of coarse
+answers; (c) reconstructions without and with the coarse answers. The coarse answers have a substantially stronger effect of fine-category
+predictions and reconstructions in our hierarchical decoder.
+Table 13. Final reconstructions with different decoders of g. Mean over subjects 1, 2, 5, and 7 on 1,000 test images; only the decoder
+of g differs. VLM: accuracy of the vision-language judge. cos: cosine between the predicted and the target overall semantics g. Direct is
+trained without category labels. Brain-IT is shown for reference.
+Decoder of g
+PixCorr↑
+SSIM↑
+Alex(2)↑
+Alex(5)↑
+Inc.↑
+CLIP↑
+Eff.↓
+SwAV↓
+CLIP-L↑
+DINO↑
+VLM↑
+cos↑
+Brain-IT
+.377
+.496
+.988
+.995
+.975
+.963
+.564
+.322
+.734
+.449
+.722
+–
+Direct
+.401
+.502
+.990
+.996
+.981
+.972
+.539
+.301
+.745
+.470
+.749
+.586
+Fine only
+.400
+.502
+.990
+.997
+.979
+.971
+.542
+.303
+.743
+.466
+.742
+.590
+Parallel
+.400
+.501
+.990
+.996
+.980
+.972
+.542
+.303
+.744
+.467
+.745
+.590
+Ours
+.400
+.501
+.990
+.996
+.979
+.970
+.543
+.303
+.743
+.465
+.745
+.591
+in CLIP-L, DINOv2, detection F1, and the fine-category
+mAP of the reconstruction, whereas those of Parallel do
+not change significantly in any of these measures. With all
+12 answers, our gains grow and the vision-language accu-
+racy rises by 1.7 percentage points; Parallel improves only
+slightly in DINOv2. Fig. 8c and Fig. 9 show stimuli for
+which the answers overturn a wrong coarse decision of the
+model: our reconstruction moves to the content of the stim-
+ulus, whereas that of Parallel remains the same.
+17. Contribution of Each Part of the Condition
+Eq. (1) builds the condition from the reference µ, the over-
+all scene semantics g, and the token residual bS. To show
+what each part adds, we reconstruct the 1,000 test images
+of subject 1 from µ alone, from µ + g, and from the full
+condition µ + g + bS; the generator, the FS start from the
+low-level latent, and the refinement are those of MindPrism
+(Table 15, Fig. 10).
+Condition.
+We compare each condition with the CLIP
+features of the 1,000 test stimuli (cosine over the flattened
+token arrays). Adding g moves the condition into the cat-
+egory of the stimulus: among the ten closest stimuli, the
+fraction that shares the category of the stimulus rises from
+.06 to .55, close to the .57 of the stimulus itself. Adding bS
+then moves it within this category to the stimulus: the frac-
+tion stays the same (.54), while the stimulus becomes the
+closest of the 1,000 in 97.9% of the cases instead of 33.7%.
+This is the behavior sketched in Fig. 2b.
+Reconstruction.
+The reconstructions follow the same
+two steps. Adding g recovers the kind of scene (VLM ac-
+curacy 2.9% to 48.5%, CLIP-L .552 to .678), and adding
+bS recovers the objects of the stimulus (detection F1 .405
+to .663, DINOv2 .294 to .484, VLM accuracy 76.5%) and
+their arrangement (Fig. 4). In Fig. 10, µ + g already draws
+a kitchen, a bedroom, a meal, and a cow; µ+g + bS adds the
+stove and the window, the lamps and the pictures, and the
+lunch box of the stimulus, and corrects the predicted cow to
+an elephant. The tulips appear only with bS.
+18. Token Residuals: Full Results
+Table 16 complements Fig. 4 with the fraction of found ob-
+jects and with all objects, not only those away from the
+7
+
+
+Table 14. Change of the reconstruction when coarse categories are answered. Answered minus own reconstruction, mean over
+subjects 1, 2, 5, and 7 on 1,000 test images; in brackets, the 95% confidence interval from a paired bootstrap over images. One answer:
+the coarse category that the model is least certain about; 12: all coarse categories. Fine mAP: fine-category mAP of the readout from the
+reconstruction. Detection F1: Faster R-CNN (Sec. 10). Bold: interval excludes zero.
+DecoderAnswers
+CLIP-L
+DINOv2
+Detection F1
+Fine mAP
+VLM accuracy
+Parallel 1
+−.0002 [−.0010, .0006].0004 [−.0012, .0019]−.0023 [−.0069, .0020].0006 [−.0046, .0075]−.0010 [−.0062, .0048]
+Ours
+1
+.0025 [.0014, .0035]
+.0054 [.0034, .0075]
+.0092 [.0039, .0147]
+.0105 [.0055, .0165]
+.0022 [−.0045, .0085]
+Parallel 12
+.0004 [−.0005, .0014]
+.0019 [.0002, .0039]
+.0005 [−.0048, .0053].0027 [−.0023, .0091]
+.0015 [−.0055, .0082]
+Ours
+12
+.0061 [.0047, .0074]
+.0163 [.0138, .0188]
+.0135 [.0078, .0195]
+.0300 [.0236, .0388]
+.0173 [.0095, .0253]
+GT
+Parallel
+Parallel
++answers
+Ours
+Ours
++answers
+GT
+Parallel
+Parallel
++answers
+Ours
+Ours
++answers
+Figure 9. Coarse answers: further examples. Stimuli for which the coarse answers overturn a coarse decision of the model; all 12 coarse
+probabilities are replaced with the coarse targets of the stimulus. Columns as in Fig. 8c.
+Table 15. Contribution of each part of the condition (subject 1,
+1,000 test images). Only the condition differs. Same cat.: frac-
+tion of the ten test stimuli closest to the condition that share the
+category of the stimulus (.57 for the stimulus itself). Retr.: the
+stimulus is the closest of the 1,000 (%). Det. F1: detection F1 as
+in Table 14. VLM: accuracy of the vision-language judge (%).
+Condition
+Reconstruction
+Condition
+Same cat. Retr. CLIP-L DINO Det. F1 VLM
+µ
+.06
+0.1
+.552
+.034
+.034
+2.9
+µ + g
+.55
+33.7
+.678
+.294
+.405
+48.5
+µ + g + bS
+.54
+97.9
+.751
+.484
+.663
+76.5
+image center. Removing bS roughly halves the fraction of
+found objects (.677 to .369 for all objects), whereas shuf-
+fling and flipping leave it nearly unchanged (.665 and .675)
+and only change where the objects are drawn; since these
+two keep the statistics of the residual to which the generator
+was adapted, they are the cleaner controls. For off-center
+objects, flipping makes the overlap with the mirrored box
+(.169) exceed that with the true box (.132), the opposite of
+the unmodified residual (.067 and .258). Fig. 11 shows fur-
+ther examples.
+Other methods and further controls.
+Table 17 extends
+the analysis to the other methods, and to a further control.
+A ground-truth object is recovered if an object of its cate-
+Table 16. Residual interventions, all numbers. Found: an object
+of the category is detected; IoU with the true box and with the
+left–right mirrored box. All: 3,688 objects; off-center: 1,944.
+All objects
+Off-center objects
+bS
+Found
+IoU Mirror Found
+IoU Mirror
+Unchanged
+.677 .327
+.194
+.628 .258
+.067
+Removed
+.369 .135
+.117
+.322 .081
+.056
+Shuffled
+.665 .260
+.203
+.617 .182
+.097
+Flipped
+.675 .232
+.267
+.627 .132
+.169
+gory is detected in the reconstruction, and localized if the
+detected box center lies within .15 of the true center (nor-
+malized image coordinates). MindPrism recovers and lo-
+calizes more objects than the compared methods. As a con-
+trol, we replace bS with the residual of another test image,
+rescaled to the norm of the predicted one: only 17% of the
+objects are then recovered and 3% localized, so the effect
+of bS is specific to the stimulus and not a consequence of its
+strength.
+19. Frequency Split Initialization: Additional
+Results
+Further examples.
+Fig. 12 shows further examples of
+Fig. 5: with the Gaussian start, the reconstructions drift
+away from the layout and colors of the low-level image, and
+8
+
+
+Figure 10. Building the condition. Left: map of the 1,000 test
+stimuli (UMAP of their CLIP features; green: stimuli of the same
+category; star: the stimulus), with the condition moving from µ to
+µ + g (blue) and to µ + g + bS (orange), drawn where the stimuli
+it retrieves lie. Right: the stimulus and the reconstructions from
+each condition.
+Table 17.
+Object recovery and localization.
+Fraction of the
+7,376 ground-truth objects of subjects 1, 2, 5, and 7 that are re-
+covered and localized. ∗: differs from MindPrism (95% bootstrap
+confidence interval over test images excludes zero and p < .05,
+Wilcoxon).
+Reconstruction
+Recovered
+Localized
+MindPrism
+.670
+.472
+MindEye2
+.601∗
+.374∗
+Brain-IT
+.644∗
+.446∗
+bS of another image
+.172∗
+.034∗
+with FS they keep them.
+Per subject.
+Table 18 reports, for every evaluated subject,
+the fraction of test images whose reconstruction is closer to
+the stimulus with FS than without it. The pattern of Fig. 5
+holds in each subject: FS is closer in SSIM, PixCorr, and
+low-frequency color for 65–75% of the images, and its ini-
+tial image is closer to the low-level image for every test im-
+age.
+Does FS lock in errors of the low-level image?
+We di-
+vide each image into 7 × 7 regions and compare the low-
+frequency color of each region with the stimulus. Of the
+Table 18. Fraction of test images that FS brings closer to the
+stimulus. Per evaluated subject, 1,000 test images each. Start: the
+initial image is closer to the low-level image (∆E).
+Subject
+SSIM
+PixCorr
+Color (∆E)
+Start
+1
+.745
+.691
+.695
+1.000
+2
+.731
+.710
+.695
+1.000
+5
+.739
+.659
+.687
+1.000
+7
+.727
+.646
+.652
+1.000
+Mean
+.736
+.677
+.682
+1.000
+Table 19. Later start and smaller noise scale (subject 1, 1,000
+test images). Only the start of denoising differs; step: start step of
+the 50-step sampler, ×0.7: noise scaled by 0.7. Differences in the
+text are computed before rounding.
+Start
+PixCorrSSIMCLIP-LDINOEff.↓SwAV↓
+Gaussian, step 14
+.428
+.502
+.755
+.486 .528
+.294
+Gaussian, step 16
+.434
+.506
+.751
+.480 .528
+.294
+Gaussian, step 18
+.439
+.511
+.749
+.477 .530
+.294
+Gaussian, step 20
+.445
+.516
+.748
+.479 .532
+.294
+Gaussian, step 24
+.457
+.527
+.744
+.473 .536
+.298
+Gaussian ×0.7, step 14 .458
+.533
+.744
+.472 .545
+.308
+FS, step 14 (ours)
+.453
+.510
+.751
+.484 .527
+.292
+regions where the low-level image is most accurate (lowest
+30% of its region errors), more stay accurate with FS than
+without it (67.1% vs. 61.4%); of those where it is least ac-
+curate (highest 30%), as many are corrected as without FS
+(33.5% vs. 33.8%). FS thus preserves what the low-level
+image got right without preventing the generator from cor-
+recting inaccurately reconstructed regions.
+Starting later or adding less noise.
+A later start step and
+a smaller noise scale are the standard ways to keep more
+of the input in image-guided diffusion. Table 19 compares
+them with FS on subject 1 under the same condition, gen-
+erator, and noise seed. Both raise PixCorr and SSIM, but
+at the cost of the semantic metrics: the two settings whose
+PixCorr on the validation set is closest to that of FS (start
+step 24, and Gaussian noise scaled by 0.7) lower CLIP-L by
+.008 and DINOv2 by .011–.012 relative to FS. Conversely,
+the start step that keeps the CLIP-L of FS (step 16) reaches
+a PixCorr .020 lower, so FS improves the trade-off rather
+than moving along it. Reaching the PixCorr of FS with
+Gaussian noise in this way removes 51–77% of the noise
+energy, compared with 6.5% for FS.
+Width of the removed band.
+Table 20 varies the standard
+deviation τ of the low-pass filter on subject 1; a smaller
+τ removes a wider band. Removing only the mean of the
+9
+
+
+GT
+MindPrism
+S Removed
+S Shuffled
+S Flipped
+GT
+MindPrism
+S Removed
+S Shuffled
+S Flipped
+Figure 11. Token residual interventions: further examples. As Fig. 4, left: only the predicted residual bS in the condition is removed,
+shuffled across token positions, or flipped left to right.
+Figure 12. Frequency Split Initialization: further examples. As Fig. 5, left: only the starting noise differs; the initial images are shown
+in the coarse view.
+noise has no effect, so the gain comes from spatial low fre-
+quencies. PixCorr and SSIM increase steadily as more of
+the band is removed, while CLIP-L stays within .006 of the
+Gaussian start down to τ = 1 and collapses only at τ = 0.5,
+where 82% of the noise variance is removed. The effect is
+thus not confined to one filter width. On the validation set,
+every other width loses to τ = 2 on at least one of the eight
+standard metrics, and we keep this value.
+FS in another pipeline.
+FS changes only the starting
+noise and needs no training, so it applies to any pipeline that
+starts from a decoded low-level image. Table 21 applies it to
+Brain-IT without retraining, keeping its own condition, gen-
+erator, low-level image, and refinement. FS raises PixCorr
+by .027 and SSIM by .009, about as much as in MindPrism,
+and also improves EfficientNet and SwAV significantly; no
+Table 20. Width of the removed low-frequency band. Removed:
+share of the noise variance removed (%).
+Starting noise
+Removed PixCorr SSIM CLIP-L DINO
+Gaussian (no FS)
+0
+.428
+.502
+.755
+.486
+Mean removed only
+0
+.429
+.502
+.755
+.487
+τ = 8
+1
+.434
+.503
+.754
+.487
+τ = 4
+2
+.442
+.505
+.752
+.484
+τ = 3
+3
+.446
+.506
+.753
+.484
+τ = 2 (ours)
+6
+.453
+.510
+.751
+.484
+τ = 1.5
+11
+.459
+.514
+.750
+.483
+τ = 1
+24
+.467
+.524
+.749
+.481
+τ = 0.5
+82
+.477
+.553
+.701
+.394
+metric becomes worse in any of the four subjects, and CLIP-
+L is unchanged (+.0007, 95% CI [−.0010, .0023]). FS thus
+10
+
+
+Table 21. Frequency Split Initialization applied to Brain-IT. Mean over subjects 1, 2, 5, and 7 on 1,000 test images. Both Brain-IT rows
+are rendered by us with the Brain-IT pipeline and the same noise seed and differ only in the starting noise, so the first row differs slightly
+from Table 1. Differences in the text are computed before rounding.
+Method
+PixCorr↑
+SSIM↑
+Alex(2)↑
+Alex(5)↑
+Inc.↑
+CLIP↑
+Eff.↓
+SwAV↓
+CLIP-L↑
+DINO↑
+Brain-IT
+.380
+.496
+.987
+.995
+.974
+.962
+.566
+.321
+.734
+.447
+Brain-IT + FS
+.406
+.505
+.987
+.995
+.973
+.963
+.562
+.318
+.734
+.450
+MindPrism (with FS)
+.400
+.501
+.990
+.996
+.979
+.970
+.543
+.303
+.743
+.465
+Table 22. How closely reconstructions follow the low-level im-
+age. Pixel correlation and SSIM between each final reconstruction
+and its low-level image (not the stimulus); mean over subjects 1,
+2, 5, and 7 on 1,000 test images. The last two columns repeat
+PixCorr and SSIM with the stimulus.
+To low-level
+To stimulus
+Reconstruction
+Pix.
+SSIM PixCorr SSIM
+Low-level image
+1
+1
+.435
+.519
+Brain-IT
+.654
+.505
+.377
+.496
+Brain-IT + FS
+.707
+.525
+.406
+.505
+MindPrism, Gaussian start
+.621
+.486
+.375
+.493
+MindPrism
+.668
+.503
+.400
+.501
+MindPrism w/o Spatial Estimator .668
+.513
+.388
+.505
+improves the low-level fidelity of another pipeline as well
+(Fig. 13).
+PixCorr, SSIM, and the low-level image.
+With FS ap-
+plied to both pipelines, Brain-IT is slightly higher in Pix-
+Corr and SSIM (.406 and .505 vs. .400 and .501), and Mind-
+Prism is significantly higher on the other six standard met-
+rics, in CLIP-L (.743 vs. .734), and in DINOv2 (.465 vs.
+.450). PixCorr and SSIM largely reward closeness to the
+low-level image, which itself reaches .435 and .519, more
+than any final reconstruction. With either start, the recon-
+structions of Brain-IT stay closer to the low-level image
+than ours (Table 22; the 95% confidence intervals of the
+differences exclude zero), consistent with its weak token
+residual. MindPrism departs further from the low-level im-
+age and still reaches nearly the same PixCorr, so a larger
+part of its pixel agreement with the stimulus comes from
+the condition: the change it makes to the low-level image
+agrees better with what this image misses (pixel correlation
+between reconstruction minus low-level image and stimu-
+lus minus low-level image .213 vs. .204 for Brain-IT + FS,
+95% CI of the difference [.004, .013]). The Spatial Estima-
+tor shows this directly: it raises PixCorr with the stimulus
+from .388 to .400 while the correlation with the low-level
+image is unchanged (.668).
+Table 23.
+Category content and object placement with
+FS in both pipelines.
+Readouts from the reconstruction and
+Mask2Former detection as in Table 2, here on all 1,000 test images
+(the detection columns of Table 2 use the 982 images available for
+every method, hence small differences in the third decimal); re-
+covered and localized objects as in Table 17. Mean over subjects
+1, 2, 5, and 7. ∗: MindPrism differs from the row (95% bootstrap
+confidence interval over test images excludes zero).
+Fine category
+Detection
+Objects
+Reconstruction mAP
+top-1
+Recall mAP Recov. Local.
+Brain-IT
+.551∗
+.655∗
+.653∗.424∗
+.644∗
+.446∗
+Brain-IT + FS
+.546∗
+.660
+.654∗.425∗
+.651∗
+.460∗
+MindPrism
+.586
+.669
+.675
+.464
+.670
+.472
+Category content and object placement with FS in both
+pipelines.
+Brain-IT + FS and MindPrism start from the
+same low-level image with the same FS noise and differ
+in the condition and in the generator adapted to it (Ta-
+ble 23). In Brain-IT, FS leaves the category content un-
+changed and raises the fraction of objects drawn at their true
+position (+.014, [.004, .024]). MindPrism remains signifi-
+cantly higher than Brain-IT + FS in fine-category mAP, de-
+tection recall and mAP, and the fractions of recovered and
+localized objects. In MindPrism itself, FS does not change
+the fraction of localized objects (.469 with the Gaussian
+start and .472 with FS), which is already above what Brain-
+IT reaches with FS (.460). Where objects are drawn is thus
+set by the condition of MindPrism, and FS adds the low-
+frequency layout and color of the low-level image, which
+PixCorr and SSIM measure; in Brain-IT, whose condition
+varies little across positions, part of the placement comes
+from the start, which FS preserves.
+Is the gain of FS a blur effect?
+PixCorr and SSIM fa-
+vor smooth images, so we measured sharpness as the mean
+gradient magnitude of the gray image. FS lowers it by 6%
+(MindPrism .0214 to .0201; stimuli .0403, low-level images
+.0134), a small part of the distance to the low-level image,
+and with FS in both pipelines the reconstructions of Mind-
+Prism are slightly sharper than those of Brain-IT. As a con-
+trol, we blurred the Gaussian-start reconstructions of Mind-
+11
+
+
+GT
+Low-level
+image
+Brain-IT
+Brain-IT
++ FS
+GT
+Low-level
+image
+Brain-IT
+Brain-IT
++ FS
+GT
+Low-level
+image
+Brain-IT
+Brain-IT
++ FS
+Figure 13. Frequency Split Initialization in another pipeline. Brain-IT with its Gaussian start and with our FS start; condition, generator,
+low-level image, and refinement are those of Brain-IT, without retraining.
+Prism until they were slightly smoother than those with FS.
+At the 224 × 224 resolution of this control, blurring raises
+their PixCorr by .002, against .024 for FS (difference .022,
+95% CI [.019, .025]), i.e., approximately one-tenth of the
+gain, and their SSIM by .004, against .007 for FS. The Pix-
+Corr gain of FS is therefore not a consequence of smoother
+images.
+Where FS helps.
+We split the 4,000 pairs of subject and
+test image into thirds by the pixel correlation of the low-
+level image with the stimulus (.14, .44, and .70 on average).
+In PixCorr, the reconstruction with FS is closer to the stim-
+ulus than the one with the Gaussian start for 58%, 72%, and
+73% of the pairs, with mean gains of .016, .034, and .024.
+FS thus helps more often when the low-level image is accu-
+rate, and its mean effect remains positive when it is not, in
+line with the region-level analysis above.
+20. Additional Qualitative Results
+Figs. 14–17 compare the reconstructions of all methods for
+each of the four evaluated subjects. Fig. 18 shows recon-
+structions with one hour of data per evaluated subject (Ta-
+ble 1, bottom), and Fig. 19 shows the component ablation of
+Table 3: without the Spatial Estimator, objects of the stimu-
+lus are more often replaced by another category or lost, and
+without FS, the reconstructions follow the layout and colors
+of the low-level image less closely.
+12
+
+
+GT
+MindEye2 NeuroPictor MindTuner
+Brain-IT
+Ours
+GT
+MindEye2 NeuroPictor MindTuner
+Brain-IT
+Ours
+Figure 14. Qualitative reconstruction results for subject 1.
+GT
+MindEye2 NeuroPictor MindTuner
+Brain-IT
+Ours
+GT
+MindEye2 NeuroPictor MindTuner
+Brain-IT
+Ours
+Figure 15. Qualitative reconstruction results for subject 2.
+13
+
+
+GT
+MindEye2 NeuroPictor MindTuner
+Brain-IT
+Ours
+GT
+MindEye2 NeuroPictor MindTuner
+Brain-IT
+Ours
+Figure 16. Qualitative reconstruction results for subject 5.
+GT
+MindEye2 NeuroPictor MindTuner
+Brain-IT
+Ours
+GT
+MindEye2 NeuroPictor MindTuner
+Brain-IT
+Ours
+Figure 17. Qualitative reconstruction results for subject 7.
+14
+
+
+GT
+MindEye2
+MindTuner
+Brain-IT
+Ours
+GT
+MindEye2
+MindTuner
+Brain-IT
+Ours
+Figure 18. Qualitative comparison with one hour of data. Stimuli (GT) and reconstructions from MindEye2, MindTuner, Brain-IT, and
+MindPrism (Ours) in the one-hour setting of Table 1.
+GT
+Full (Ours)
+w/o Spatial
+w/o FS
+w/o Both
+GT
+Full (Ours)
+w/o Spatial
+w/o FS
+w/o Both
+Figure 19. Qualitative component ablation. Reconstructions of the full model and of the variants of Table 3 without the Spatial Estimator,
+without Frequency Split Initialization (FS), or without both.
+15

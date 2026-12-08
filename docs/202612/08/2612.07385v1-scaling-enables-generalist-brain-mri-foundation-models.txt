@@ -1,0 +1,3403 @@
+Scaling Enables Generalist Brain MRI Foundation Models
+Asbjørn Munk1,2†, Stefano Cerri1,2,3†, Jakob Ambsdorf1,2†,
+Daniel Penchev1,2, Pablo Rocamora Garc´ıa1,2, Sebastian Nørgaard Llambias1,2,
+Michael Eriksen Benros3,4, Juan Eugenio Iglesias5,6, Mads Nielsen1,2‡
+1Department of Computer Science, University of Copenhagen, Copenhagen, Denmark.
+2Pioneer Centre for AI, Copenhagen, Denmark.
+3Copenhagen Research Centre for Biological and Precision Psychiatry, Mental Health Centre
+Copenhagen, Copenhagen University Hospital, Copenhagen, Capital Region of Denmark,
+Denmark.
+4Department of Clinical Medicine, Faculty of Health and Medical Sciences, University of
+Copenhagen, Copenhagen, Denmark.
+5Athinoula A. Martinos Center for Biomedical Imaging, Massachusetts General Hospital and
+Harvard Medical School, Boston, Massachusetts, USA.
+6Computer Science and Artificial Intelligence Laboratory, Massachusetts Institute of
+Technology, Boston, Massachusetts, USA.
+Contributing authors: asmu@di.ku.dk; stce@di.ku.dk; jaam@di.ku.dk;
+†These authors contributed equally to this work.
+‡Data used in this study were in part obtained from the ADNI, AIBL, HABS-HD, U.S.
+POINTER, 4RTNI, FTLDNI, MCSA and neuGRID studies. Their investigators contributed to
+the design and implementation of the respective studies and/or provided data, but did not
+participate in the analysis or writing of this report. More information in Consortia.
+Abstract
+Foundation models have emerged as generalists in vision and language, yet brain MRI foundation models
+typically excel at either classification or segmentation, but not both. Here we show that scale overcomes
+this trade-off. We introduce BIG-FOMO, a family of 3D vision transformers with up to 1B parameters,
+pretrained on 2.8M scans from 981 public sources at native resolution. Across 30 tasks, BIG-FOMO
+outperforms 15 existing methods in overall rank and achieves state-of-the-art performance on both clas-
+sification and segmentation. Controlled experiments show that transformers benefit substantially more
+from increased model size and pretraining duration than convolutional encoders, particularly for segmen-
+tation. Even with a frozen encoder, BIG-FOMO achieves state-of-the-art classification and retains 94–98%
+of fine-tuned segmentation performance at a fraction of the compute. Its advantage over existing methods
+is largest when limited supervision and domain shift coincide, conditions typical of clinical deployment.
+All pretrained models are publicly available on Hugging Face.
+Foundation models [1], pretrained on broad data and adapted to a wide range of downstream tasks, now drive
+progress across fields, from language and natural images to protein modeling and weather forecasting [2, 3].
+This success has been driven by scale, together with self-supervised objectives and architectures able to exploit
+it, turning these models into generalists that perform strongly across diverse tasks [4, 5]. Such generalists are
+particularly relevant to medicine, where annotated data are scarce and the prospect of a single pretrained
+encoder that can be efficiently adapted to new tasks and acquisition settings is appealing [6, 7]. In brain
+1
+arXiv:2612.07385v1  [cs.CV]  4 Dec 2026
+
+
+Magnetic Resonance Imaging (MRI) in particular, a single encoder could serve a wide range of clinical
+applications, from detecting neurodegenerative disease to precisely delineating tumors and stroke lesions.
+Yet, existing brain MRI foundation models remain specialists, excelling at either global, volume-level
+tasks such as classification, or local, voxel-level tasks such as segmentation, but rarely on both. This reflects a
+broader design trade-off in 3D medical imaging: global tasks tend to benefit from vision transformers (ViTs) [8]
+and global pretraining objectives [9–11], whereas segmentation has generally benefited more from convolu-
+tional U-Nets [12] and voxel-level reconstruction objectives [13–16]. Recent ViT-based brain MRI foundation
+models illustrate this: BrainIAC [17], trained with a global contrastive objective, and NeuroVFM [18], trained
+with a coarse-grained JEPA objective [11], perform strongly on global tasks but fall well behind the super-
+vised nnU-Net baseline [19] on segmentation (Extended Data Fig. 5). This has led to proposals to use separate
+models for global and local tasks [16], leaving open whether a single foundation model can provide strong
+representations for both.
+Here we show that scale overcomes this trade-off, allowing a single foundation model to achieve state-
+of-the-art performance on both. We introduce BIG-FOMO (Brain Imaging Generalist Foundation Model),
+a family of 3D vision transformers [20] in four sizes: BIG-FOMO-B (∼100M parameters), -L (∼330M), -
+H (∼600M) and -g (∼1B). The models are pretrained with masked autoencoding [21] and augmentation
+reversal [22] on FOMO3M, to our knowledge the largest public brain MRI corpus to date, comprising 2.8
+million minimally preprocessed scans from 981 sources in 44 countries (Fig. 1a; Extended Data Fig. 2). We
+evaluate BIG-FOMO across 30 classification and segmentation tasks spanning neurological and psychiatric
+disorders, brain tumors and stroke, in six settings including few-shot and out-of-distribution evaluation,
+against 15 existing methods. We also systematically vary model size, pretraining duration, and data scale,
+comparing transformers with convolutional encoders pretrained on the same data with matched sample
+budgets. Three main findings emerge:
+• BIG-FOMO is state-of-the-art on both task types. Across all 30 tasks, BIG-FOMO-H achieves
+a mean task rank of 3.57, compared with 10.33 for the best of 15 existing methods, and ranks first in
+both classification and segmentation. Even the smallest BIG-FOMO variant outperforms every existing
+foundation model in overall rank. The larger variants close the gap to the strongest segmentation: they are
+the only foundation models in our evaluation to surpass nnU-Net [19], the task-specific reference for medical
+image segmentation, even with full training data and no domain shift, a setting in which pretraining has
+rarely helped [15, 23].
+• Transformers unlock the benefits of scale. Transformers improve consistently with model size and
+pretraining duration, most strongly for segmentation, whereas convolutional encoders trained on the same
+data gain comparatively little. For segmentation, performance is still improving at the longest pretraining
+duration we tested, suggesting that further scaling could yield additional gains. By contrast, increasing
+the amount of unique pretraining data yields no consistent gains at fixed sample budgets.
+• BIG-FOMO excels under clinical constraints. BIG-FOMO operates on heterogeneous MRI acquisi-
+tions at native resolution with minimal preprocessing. Even without fine-tuning the encoder, BIG-FOMO
+achieves state-of-the-art classification and retains 94–98% of fine-tuned segmentation performance while
+substantially reducing adaptation compute. Its performance advantage extends to data from previously
+unseen sites and is particularly pronounced when only a few annotated training cases are available. These
+benefits compound in settings that reflect clinical constraints: BIG-FOMO achieves its largest segmentation
+gains when limited supervision and domain shift coincide, while requiring only minimal adaptation.
+Together, these results establish BIG-FOMO as the state-of-the-art for brain MRI on both
+global and local tasks, showing that a sufficiently scaled reconstruction-based transformer can serve as a
+generalist foundation model. We release all BIG-FOMO checkpoints on Hugging Face, together with code to
+reconstruct FOMO3M from public sources and to reproduce our pretraining and evaluation.
+Results
+BIG-FOMO achieves state-of-the-art performance on global and local tasks
+To test whether BIG-FOMO serves as a general-purpose foundation model, we evaluated it on 30 segmenta-
+tion and classification tasks and compared it with 15 existing models (Extended Data Fig. 4). The evaluation
+comprises 13 classification and 17 segmentation tasks over six evaluation settings: both classification and
+segmentation were evaluated in-distribution (ID) and out-of-distribution (OOD), and segmentation was addi-
+tionally evaluated with the full training data and within a few-shot regime. Classification was performed
+2
+
+
+Classification
+ID (7 tasks)
+Classification
+OOD (6 tasks)
+Segmentation
+ID (4 tasks)
+Segmentation
+OOD (5 tasks)
+Few-shot
+segmentation
+ID (4 tasks)
+Few-shot
+segmentation
+OOD (4 tasks)
+1
+5
+10
+15
+20
+1
+1
+5
+5
+10
+10
+15
+15
+22
+22
+Dementia
+Mental Disorders
+Brain tumor
++1.39
++3.17
++2.19
+Classification (ΔAUROC)
+0
++5
++10
+Stroke
+Neurological
+Brain tumor
++8.56
++5.79
++5.10
+Segmentation (ΔDice)
+100M
+300M
+1B
+Parameters
+1
+5
+9
+13
+17
+Mean task rank ↓
+Task rank vs parameters
+BIG-FOMO-H
+BIG-FOMO-g
+4B
+100B
+1T
+Pretraining tokens
+0.58
+0.60
+0.62
+0.64
+0.66
+0.68
+Few-shot Dice
+BIG-FOMO-B
+BIG-FOMO-H
+Tokens vs few-shot Dice
+0.05
+0.2
+1
+4
+Est. compute (ZFLOPs)
+0.67
+0.68
+0.69
+0.70
+0.71
+Mean Dice
+Segmentation
+0.05
+0.2
+1
+4
+Est. compute (ZFLOPs)
+0.55
+0.60
+0.65
+0.70
+0.75
+Mean AUROC
+Classification
+BIG-FOMO
+2.8M
+Volumes
+369,830
+Sessions
+224,834
+Subjects
+ViT (Primus)
+MAE pretraining
+Up to 1B parameters
+Up to 800B tokens
+Evaluation
+30 task evaluations
+Classification
+Segmentation
+Dementia
+Mental Disorders
+Brain tumor
+Stroke
+Neurological
+Brain tumor
+7 ID / 6 OOD
+Full: 4 ID / 5 OOD
+Few-shot: 4 ID / 4 OOD
+Average task rank
+Segmentation
+Classification
+Average task rank
+Disease group performance
+vs nnFoundation ViT (fixed reference)
+a) Data
+b) Results
+c) Scaling
+BIG-FOMO
+ResEnc
+B
+L
+H
+g
+BIG-FOMO-H
+ResEnc-H
+OpenMind Primus
+OpenMind ResEnc
+MARS
+nnU-Net
+NeuroVFM
+BrainIAC
+BrainSegFounder
+nnFoundation ViT
+nnFoundation CNN
+2.8M Volumes
+from 981 public sources
+Fig. 1
+Scaling enables generalist foundation models for brain MRI. a, Large-scale pretraining on heterogeneous brain
+MRI: FOMO3M comprises 2.8 million brain MRI volumes from 981 public sources and is used to pretrain BIG-FOMO models
+with up to one billion parameters, evaluated across 30 downstream tasks. b, Scale overcomes the trade-off between local and
+global tasks: While existing foundation models specialize in either classification or segmentation, BIG-FOMO achieves state-of-
+the-art performance across both. c, Transformers unlock the benefits of scale: Increasing model size and pretraining duration
+substantially improves transformers compared with convolutional encoders, particularly on segmentation tasks.
+with a lightweight probe on the frozen encoder (Methods). Across these evaluations, BIG-FOMO-H achieved
+the best overall mean task rank of 3.57, substantially outperforming the strongest existing model, nnFoun-
+dation ViT with 10.33 (Fig. 2; Extended Data Figs. 5 and 6). Even BIG-FOMO-B, the smallest variant with
+approximately 100 million parameters, outperformed all existing models in overall mean task rank (5.77),
+demonstrating strong performance across global and local tasks already at smaller model sizes.
+Evaluation settings with full finetuning data and no domain shift favor supervised baselines leveraging
+task-specific adaptation such as nnU-Net the most [15, 23], where it leads over all existing foundation models
+in our evaluation. While the smallest variant, BIG-FOMO-B, remained slightly below it (0.718 vs. 0.721
+for nnU-Net), scaling to BIG-FOMO-H achieves a mean Dice of 0.730 (Fig. 4). Scaling thus closes the gap
+between generalist foundation models and task-specific architectures, even in settings most favorable to the
+latter. Out of distribution and with few training cases, the gap to nn-UNet widened, reaching 0.660 versus
+0.494 in few-shot OOD segmentation.
+3
+
+
+Schizophrenia_1
+CogImpairment_1
+Autism_1
+Schizophrenia_2
+IDH_1
+CogImpairment_2
+IDH_2
+CogImpairment_3
+IDH_3
+MGMT_1
+Schizophrenia_3
+Schizophrenia_4
+CogImpairment_4
+0
+.25
+.5
+.75
+1
+ChronicStroke_3
+AcuteStroke_2
+WMH_4
+Glioma_1
+ChronicStroke_1
+AcuteStroke_1
+BrainMets_1
+WMH_1
+ChronicStroke_2
+WMH_2
+WMH_3
+BrainMets_2
+ChronicStroke_4
+WMH_5
+WMH_6
+Glioma_2
+Glioma_3
+0
+.25
+.5
+.75
+1
+0
+5
+10
+15
+20
+25
+Global (classification)
+Mean task rank
+0
+5
+10
+15
+20
+25
+Local (segmentation)
+Mean task rank
+B
+L
+H
+g
+NeuroVFM
+BrainIAC
+nnFoundation ViT
+ResEnc-H
+nnFoundation CNN
+Classification
+Segmentation
+Global versus local
+task rank
+a)
+b)
+c)
+BIG-FOMO-H
+ResEnc-H
+NeuroVFM
+BrainIAC
+nnFoundation ViT
+nnFoundation CNN
+BIG-FOMO (100M samples)
+Other models
+Full ID
+Full OOD
+Few-shot ID
+Few-shot OOD
+Fig. 2 BIG-FOMO overcomes the trade-off between global and local tasks. a, b, BIG-FOMO-H achieves strong
+performance across 13 classification and 17 segmentation tasks, including few-shot and out-of-distribution (OOD) settings.
+Task-level AUROC and Dice scores are independently min–max normalized using the models displayed in each radar plot.
+Sector backgrounds indicate evaluation settings. c, While existing foundation models tend to specialize in either classification
+or segmentation, all BIG-FOMO variants achieve strong performance across both task types. Mean task ranks are calculated
+across all evaluated models, with lower ranks indicating better performance. Connected pink markers show BIG-FOMO-B, -L,
+-H and -g pretrained with 100 million samples. Green background marks mean ranks of 10 or better in both task types.
+The advantages of BIG-FOMO extended to more challenging evaluation settings involving distribution
+shift and limited supervision. In OOD classification, BIG-FOMO-H achieved a mean AUROC of 0.647 com-
+pared with 0.631 for the strongest baseline, while in OOD segmentation it reached a mean Dice of 0.761
+compared with 0.732 for nnFoundation CNN, the strongest existing foundation model. The advantages were
+particularly pronounced in few-shot segmentation, where BIG-FOMO-H achieved a mean Dice of 0.669 ID
+and 0.660 OOD, compared with 0.632 and 0.607 for the strongest non-BIG-FOMO baselines, respectively.
+Existing foundation models generally showed less balanced performance across global and local tasks
+(Fig. 2). For example, NeuroVFM performed strongly on classification (mean ID task rank 4.57) but ranked
+substantially lower on segmentation (21.75), whereas nnFoundation CNN conversely ranked higher on seg-
+mentation (13.50) than classification (19.86). In contrast, BIG-FOMO-H achieved mean ID task ranks of
+2.71 and 2.50 for classification and segmentation, respectively, with similarly strong performance under dis-
+tribution shift. Together, these findings demonstrate that a single pretrained vision foundation model can
+act as a generalist, providing transferable representations for both global and local brain MRI analysis.
+Transformers unlock the benefits of scale
+We investigated how downstream performance depends on three dimensions of pretraining scale: model size,
+pretraining duration, and the amount of pretraining data. Each was varied independently, both for BIG-
+FOMO and for a convolutional encoder (ResEnc) pretrained on the same data with the same number of
+samples (Fig. 4; Methods). Increasing model size and pretraining duration substantially improved BIG-
+FOMO, particularly on segmentation tasks, whereas the convolutional encoders showed much smaller gains.
+Consequently, the performance advantage of BIG-FOMO over ResEnc generally increased with pretraining
+compute.
+Increasing model size from BIG-FOMO-B to BIG-FOMO-H improved performance by 0.015 Dice in full-
+data segmentation and 0.034 Dice in few-shot segmentation, whereas classification performance remained
+unchanged. Scaling further to the 1B-parameter BIG-FOMO-g, which is wider but equally deep, did not
+yield additional improvements in aggregate classification or segmentation performance. Longer pretraining
+further improved segmentation performance, with gains remaining evident at the longest training duration
+evaluated. In contrast, scaling ResEnc from B to H improved full-data and few-shot segmentation by only
+0.004 and 0.001 Dice, respectively, while classification performance decreased by 0.011 AUROC.
+At fixed training sample budgets, increasing the amount of pretraining data had no consistent effect
+on downstream performance (Fig. 4d). Segmentation performance remained relatively stable across dataset
+proportions, while classification showed more variable responses across model sizes. Unlike increases in model
+size and pretraining duration, increasing the number of unique pretraining scans therefore did not yield
+systematic improvements within the compute budgets evaluated.
+4
+
+
+75%
+90%
+100%
+110%
+Full-data  B
+Full-data  L
+Full-data  H
+Few-shot  B
+Few-shot  L
+Few-shot  H
+94.3%
+95.9%
+95.7%
+97.8%
+94.8%
+94.6%
+full FT reference
+Dice retained
+1×
+1.5×
+2×
+2.5×
+Frozen encoder faster →
+Full-data  B
+Full-data  L
+Full-data  H
+Few-shot  B
+Few-shot  L
+Few-shot  H
+1.72×
+2.25×
+2.48×
+1.69×
+2.21×
+2.45×
+Compute speedup
+75%
+90%
+100%
+110%
+Full-data  B
+Full-data  H
+Few-shot  B
+Few-shot  H
+100.4%
+98.3%
+100.1%
+97.6%
+late fusion reference
+Dice retained
+1×
+1.5×
+2×
+2.5×
+Early fusion faster →
+Full-data  B
+Full-data  H
+Few-shot  B
+Few-shot  H
+1.77×
+2.46×
+1.69×
+2.31×
+Compute speedup
+a)
+Frozen encoder versus full fine-tuning
+b)
+Early versus late fusion
+c)
+Decoder and sequence fusion ablations
+Full-data
+Few-shot
+B
+H
+B
+H
+SegDec + late fusion
+0.7752 ± .060
+0.7884 ± .054
+0.6826 ± .095
+0.7073 ± .081
+SegDec + early fusion
+0.7783 ± .059
+0.7748 ± .054
+0.6831 ± .087
+0.6900 ± .074
+Patch head + late fusion
+0.7505 ± .063
+0.7571 ± .064
+0.6701 ± .083
+0.6876 ± .068
+Patch head + early fusion
+0.6973 ± .087
+0.6434 ± .083
+0.6191 ± .054
+0.5820 ± .042
+Fig. 3 Efficient adaptation of BIG-FOMO to segmentation tasks. Frozen encoder-finetuning and early-fusion are
+two strategies to substantially reduce the compute budget required for segmentation adaptation under minor performance
+degradation. Compute is estimated as mean training FLOPs per 1603 multisequence crop equally weighted over the datasets. a,
+Frozen-encoder adaptation relative to full end-to-end fine-tuning for BIG-FOMO-B, -L and -H. With a frozen encoder, 94.3%-
+97.8% of segmentation performance is retained, while yielding a compute speedup of up to 2.48x. b, Early fusion relative to
+late fusion for BIG-FOMO-B and -H using the SegDec decoder. Early fusion provides similar performance for base-size models,
+while providing a 2.46x speedup on full-data finetuning. c, Sequence fusion and segmentation decoder ablation for BIG-FOMO-
+B and H. Mean Dice ± sample standard deviation across seven full-data or six few-shot multi-sequence tasks. The best mean in
+each model/regime column is bold and the second best is underlined. Compared to the simple patch head decoder used in prior
+work [16, 20], SegDec achieves strong performance using early fusion, allowing for more efficient adaptation in multi-sequence
+settings.
+The most efficient use of compute also differed between task families. For segmentation, the best model at
+each compute budget was progressively larger (with the exception of BIG-FOMO-g), indicating that model
+size and pretraining duration should be scaled together. For classification, performance plateaued beyond
+about 1 ZFLOP, and the best result was obtained with BIG-FOMO-g after 30 million samples.
+Efficient adaptation of BIG-FOMO to segmentation
+Given the strong performance of BIG-FOMO across global and local tasks, we investigated whether task-
+specific fine-tuning of the pretrained encoder is at all necessary. All classification experiments already relied
+on frozen encoders with lightweight probes. For segmentation, we compared end-to-end fine-tuning with
+freezing the encoder and training only the decoder and fusion layers, for BIG-FOMO-B, -L and -H across
+full-data and few-shot segmentation, both ID and OOD (Fig. 3a). Freezing the encoder retained 94–98%
+of the fine-tuned Dice, while reducing training compute by up to 2.48×. Although some individual tasks
+benefited more from full fine-tuning, adapting only the decoder is often sufficient.
+Compute can be reduced further for multi-sequence tasks. By default, each MRI sequence is passed
+separately through the encoder, and the features are combined before the decoder (late fusion). Stacking the
+sequences as input channels instead (early fusion) trained 1.69–2.46× faster while retaining 97.6–100.4% of
+5
+
+
+0.05
+0.1
+0.2
+0.5
+1
+2
+4
+0.720
+0.728
+0.736
+0.744
+Mean Dice
+B, 12M
+g, 30M
+H, 100M
+0.05
+0.1
+0.2
+0.5
+1
+2
+4
+0.615
+0.630
+0.645
+0.660
+Mean Dice
+B, 12M
+g, 30M
+H, 100M
+0.05
+0.1
+0.2
+0.5
+1
+2
+4
+0.60
+0.65
+0.70
+0.75
+Mean AUROC
+B, 12M
+L, 12M
+g, 30M
+0.05
+0.2
+1
+4
+Est. compute (ZFLOPs)
+0.70
+0.71
+0.72
+0.73
+Mean Dice
+Full ID
+0.05
+0.2
+1
+4
+Est. compute (ZFLOPs)
+0.630
+0.645
+0.660
+Mean Dice
+Few-shot ID
+0.05
+0.2
+1
+4
+Est. compute (ZFLOPs)
+0.736
+0.744
+0.752
+0.760
+Mean Dice
+nnU-Net 0.693
+Full OOD
+0.05
+0.2
+1
+4
+Est. compute (ZFLOPs)
+0.60
+0.62
+0.64
+0.66
+Mean Dice
+nnU-Net 0.494
+Few-shot OOD
+100M
+B
+350M
+L
+600M
+H
+1B
+g
+0.690
+0.705
+0.720
+0.735
+0.750
+Mean Dice
+BIG-FOMO B→H  +0.015
+ResEnc  +0.004
+100M
+B
+350M
+L
+600M
+H
+1B
+g
+0.575
+0.600
+0.625
+0.650
+Mean Dice
+BIG-FOMO B→H  +0.034
+ResEnc  +0.001
+100M
+B
+350M
+L
+600M
+H
+1B
+g
+0.56
+0.60
+0.64
+0.68
+0.72
+Mean AUROC
+BIG-FOMO B→H  0.000
+ResEnc  -0.011
+1B
+10B
+100B
+1T
+0.650
+0.675
+0.700
+Mean Dice
+1B
+10B
+100B
+1T
+0.60
+0.65
+0.70
+Mean AUROC
+10%
+0.28M
+50%
+1.4M
+100%
+2.8M
+0.67
+0.68
+0.69
+0.70
+Mean Dice
+10%
+0.28M
+50%
+1.4M
+100%
+2.8M
+0.60
+0.66
+0.72
+Mean AUROC
+Pretraining compute (ZFLOPs)
+Full segmentation
+Few-shot segmentation
+Classification
+ 
+Encoder parameters
+Full segmentation
+Few-shot segmentation
+Classification
+ 
+Pretraining tokens
+All segmentation
+All classification
+Dataset proportion
+All segmentation
+All classification
+a)
+b)
+c)
+d)
+BIG-FOMO
+ResEnc (matched samples)
+B
+L
+H
+g
+OpenMind PRIMUS
+OpenMind ResEnc
+nnFoundation CNN
+nnFoundation ViT
+NeuroVFM
+BrainIAC
+BIG-FOMO frontier
+ResEnc frontier
+nnU-Net reference
+Fig. 4
+Effects of scaling BIG-FOMO. a, Increasing pretraining compute widens the performance advantage of BIG-FOMO
+over convolutional encoders, particularly for few-shot segmentation. Lines show compute frontiers per architecture, with faint
+markers indicating checkpoints below the frontier. As the only foundation model evaluated, BIG-FOMO surpasses nnU-Net even
+with full training data and no domain shift, demonstrating that a generalist model can outperform strong task-specific baselines
+in its most favorable setting given sufficient scale. b, Increasing model size substantially improves segmentation performance
+for BIG-FOMO, whereas convolutional encoders benefit comparatively little. Annotations are absolute performance changes
+from B to H at 100M pretraining samples. c, Segmentation continues to benefit from longer pretraining, whereas classification
+performance saturates earlier. BIG-FOMO-H and ResEnc-H are compared at matched sample counts, with ResEnc exposure
+expressed in BIG-FOMO token equivalents. d, Increasing the number of unique pretraining scans does not consistently improve
+downstream performance at a fixed budget of 30M pretraining samples. Segmentation performance is reported as mean Dice
+and classification performance as mean AUROC, with equal weighting of task evaluations.
+the Dice of late fusion (Fig. 3b), with the largest gap for BIG-FOMO-H, offering a cheaper alternative when
+compute is limited.
+Such lightweight adaptation, however, depends on the decoder. Because each transformer token covers 83
+voxels, the encoder features alone lack the spatial detail needed for voxel-level segmentation. We therefore
+6
+
+
+introduce SegDec, a convolutional decoder that mixes transformer and local image features at every decoding
+stage (Extended Data Fig. 7; Methods). Replacing SegDec with a simple patch-wise decoder head reduced
+mean Dice for both BIG-FOMO-B and BIG-FOMO-H, particularly when using the more efficient early fusion
+strategy, where mean Dice for BIG-FOMO-H decreased from 0.775 to 0.643 in full-data segmentation and
+from 0.690 to 0.582 in few-shot segmentation (Fig. 3c). Taken together, and using an appropriate decoder, a
+single frozen BIG-FOMO encoder supports both classification and segmentation at a fraction of the cost of
+full end-to-end fine-tuning.
+Discussion
+Previous brain MRI foundation models have shown a trade-off between global and local tasks, typically
+excelling at one at the expense of the other. Here, we show that a single transformer pretrained with a
+reconstruction-based objective can serve as a generalist, achieving state-of-the-art performance across both
+segmentation and classification. While even our smallest model outperformed existing foundation models in
+overall mean task rank, joint scaling of model size and pretraining duration was the key to further improving
+performance, particularly on segmentation tasks.
+Once sufficiently scaled, BIG-FOMO also surpassed nnU-Net [19], the reference for supervised medical
+image segmentation in the least favorable comparison, with full training data and no domain shift (Fig. 4a).
+In this setting, foundation models have rarely demonstrated benefits over strong supervised and task-adaptive
+baselines [15, 23]. Recently, in a large-scale benchmark [16], the only foundation model to do so was a
+convolutional network fine-tuned within the nnU-Net framework, while BIG-FOMO used the same fine-
+tuning recipe for all segmentation tasks. That model, however, ranked low on our classification evaluation,
+whereas BIG-FOMO led in both task types, further highlighting the need for scalable architectures such as
+the vision transformer to provide a single generalist model.
+Our results have implications for how brain MRI foundation models should be pretrained. When pre-
+trained on the same data and with a comparable sample budget, transformers benefited from additional scale
+whereas convolutional encoders mostly did not, and segmentation performance was still improving at the
+longest pretraining duration. Vision transformers are therefore demonstrated to be a scalable architecture for
+future brain MRI foundation models. However, gains for classification saturated earlier than for segmenta-
+tion. Further, increasing model size from BIG-FOMO-H to BIG-FOMO-g brought no further gains in either
+task category, which may reflect our particular scaling strategy. Future studies should investigate how model
+depth, width and pretraining duration can be jointly scaled and how hyperparameters need to be adapted
+at larger scale.
+The role of the pretraining data is less clear. At a fixed compute budget, reducing the amount of pretrain-
+ing data had no consistent effect on downstream performance. Whether additional data becomes beneficial at
+larger compute budgets, as observed in natural images [24], and how dataset composition, including diversity
+across sites, scanners, and populations, influences downstream performance remain open questions.
+The results of this study also have implications for clinical deployment. Because BIG-FOMO performs
+strongly on both global and local tasks, its pretrained encoder can be shared across tasks and kept frozen,
+with only a lightweight probe trained for classification or a decoder for segmentation (Fig. 3). Adapting BIG-
+FOMO to a new task is therefore inexpensive, an important consideration for clinical deployment, as models
+may be extended to new tasks and updated as patient populations and scanners change [6, 7]. Clinical settings
+also typically offer few annotated cases, particularly for rare diseases [25], and involve scans that vary across
+hospitals and scanners [26]. BIG-FOMO outperformed existing models in both settings, when trained on few
+cases and when tested on data from unseen sites (Fig. 2). While our evaluation establishes generality across
+classification and segmentation, future studies should investigate whether this extends to other task types,
+such as radiological report generation, and whether the observed benefits translate to prospective clinical
+settings.
+We made all models publicly available, along with the code to assemble the pretraining data and run the
+evaluations. By combining state-of-the-art performance across global and local tasks with efficient adapta-
+tion to new settings, BIG-FOMO provides a foundation for scalable brain MRI analysis, in which a single
+pretrained representation can support diverse tasks and adapt to evolving clinical needs.
+References
+[1] Bommasani, R. et al.
+On the Opportunities and Risks of Foundation Models.
+arXiv preprint
+arXiv:2108.07258 (2021).
+7
+
+
+[2] Lin, Z. et al. Evolutionary-scale prediction of atomic-level protein structure with a language model.
+Science 379, 1123–1130 (2023).
+[3] Bodnar, C. et al. A foundation model for the Earth system. Nature 641, 1180–1187 (2025).
+[4] Brown, T. et al. Language Models are Few-Shot Learners. Advances in neural information processing
+systems 33, 1877–1901 (2020).
+[5] Oquab, M. et al. DINOv2: Learning robust visual features without supervision. Transactions on Machine
+Learning Research (2024). URL https://openreview.net/forum?id=a68SUt6zFt.
+[6] Moor, M. et al. Foundation models for generalist medical artificial intelligence. Nature 616, 259–265
+(2023).
+[7] Feng, J. et al. Clinical artificial intelligence quality improvement: towards continual monitoring and
+updating of AI algorithms in healthcare. NPJ digital medicine 5, 66 (2022).
+[8] Dosovitskiy, A. et al. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale.
+9th International Conference on Learning Representations, ICLR 2021, Virtual Event, Austria, May
+3-7, 2021 (OpenReview.net, 2021). URL https://openreview.net/forum?id=YicbFdNTTy.
+[9] Caron, M. et al. Emerging Properties in Self-Supervised Vision Transformers.
+2021 IEEE/CVF
+International Conference on Computer Vision (ICCV), 9630–9640 (IEEE, 2021).
+[10] Chen, T., Kornblith, S., Norouzi, M. & Hinton, G. A simple framework for contrastive learning of visual
+representations. International Conference on Machine Learning, 1597–1607 (PmLR, 2020).
+[11] Assran, M. et al. Self-Supervised Learning from Images with a Joint-Embedding Predictive Architec-
+ture. 2023 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), 15619–15629
+(IEEE, 2023).
+[12] Ronneberger, O., Fischer, P. & Brox, T. U-Net: Convolutional Networks for Biomedical Image Segmen-
+tation. International Conference on Medical Image Computing and Computer-Assisted Intervention,
+234–241 (Springer, 2015).
+[13] Wald, T. et al. Revisiting MAE pre-training for 3D medical image segmentation.
+2025 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition (CVPR), 5186–5196 (IEEE, 2025).
+[14] Munk, A. et al. Towards Brain MRI Foundation Models for the Clinic: Findings from the FOMO25
+Challenge. arXiv preprint arXiv:2604.11679 (2026).
+[15] Wald, T. et al.
+An OpenMind for 3D medical vision self-supervised learning.
+Proceedings of the
+IEEE/CVF International Conference on Computer Vision (ICCV) 23839–23879 (2025).
+[16] Harsy, C. U. et al. nnFoundation: 3D Foundation Models for Radiology. arXiv preprint arXiv:2609.26924
+(2026).
+[17] Tak, D. et al. A generalizable foundation model for analysis of human brain MRI. Nature Neuroscience
+29, 945–956 (2026).
+[18] Kondepudi, A. et al. Health system learning enables generalist neuroimaging models. Nature Medicine
+1–7 (2026).
+[19] Isensee, F., Jaeger, P. F., Kohl, S. A., Petersen, J. & Maier-Hein, K. H. nnU-Net: a self-configuring
+method for deep learning-based biomedical image segmentation. Nature methods 18, 203–211 (2021).
+[20] Wald, T. et al. Primus: Enforcing Attention Usage for 3D Medical Image Segmentation. Transactions
+on Machine Learning Research (2026). URL https://openreview.net/forum?id=x4vZE4PDEu.
+[21] He, K. et al. Masked Autoencoders Are Scalable Vision Learners.
+2022 IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), 15979–15988 (IEEE, 2022).
+8
+
+
+[22] Munk, A., Ambsdorf, J., Llambias, S. & Nielsen, M. AMAES: Augmented Masked Autoencoder Pretrain-
+ing on Public Brain MRI Data for 3D-Native Segmentation. Medical Image Computing and Computer
+Assisted Intervention – MICCAI 2026 Workshops and Challenges, Vol. LNCS 17276 (Springer Nature
+Switzerland, 2026).
+[23] Isensee, F. et al. nnU-Net Revisited: A Call for Rigorous Validation in 3D Medical Image Segmenta-
+tion. International conference on medical image computing and computer-assisted intervention, 488–498
+(Springer, 2024).
+[24] Xie, Z. et al. On Data Scaling in Masked Image Modeling. 2023 IEEE/CVF Conference on Computer
+Vision and Pattern Recognition (CVPR), 10365–10374 (IEEE, 2023).
+[25] Willemink, M. J. et al. Preparing Medical Imaging Data for Machine Learning. Radiology 295, 4–15
+(2020).
+[26] Finlayson, S. G. et al. The Clinician and Dataset Shift in Artificial Intelligence. New England Journal
+of Medicine 385, 283–286 (2021).
+[27] Alkin, B., Miklautz, L., Hochreiter, S. & Brandstetter, J. MIM-Refiner: A Contrastive Learning Boost
+from Intermediate Pre-Trained Representations. International Conference on Learning Representations,
+Vol. 2025, 57135–57171 (2025).
+9
+
+
+Methods
+FOMO3M pretraining corpus
+FOMO3M comprises 2,800,476 brain MRI scans from 369,830 sessions and 224,834 subjects, drawn from
+981 public datasets acquired in 44 countries on six continents and combining curated research cohorts with
+clinical imaging datasets (Extended Data Figs. 2 and 3). Acquisition conditions are highly heterogeneous:
+about half the scans are 2D acquisitions, slice thickness ranges from submillimeter to 7 mm, and field strength
+ranges from 0.3 to 7T, with 38% of scans acquired at 1.5T. Scans were acquired with more than 100 scanner
+models from nine manufacturers and cover 17 sequence types. The population spans the full lifespan and
+includes healthy controls and patients with brain tumors, dementia, stroke, and psychiatric and neurological
+disorders.
+Data sources. All datasets are publicly available, either directly or through the access procedures of
+the respective data providers (Extended Data Fig. 3). FOMO3M combines FOMO300K [28–71] with 30
+additional large-scale research and clinical cohorts: BIND [72], MR-RATE [73], ADNI [74, 75], HABS-
+HD [76, 77], PPMI [78], U.S. POINTER [79], OASIS-3 [80], NACC [81], SCAN [82], FTLDNI (NIFD) [83],
+A4/LEARN [84, 85], IDEAS [86], PREVENT-AD [87], AIBL [88], ADNI-DOD [89], 4RTNI [90], ICBM [91],
+CHCP [92], BHRC [93], NSPN-U-Change [94], PNC [95, 96], ISYB [97, 98], MGH CDMD [99], MIRIAD [100],
+EDEN2020 [101, 102], Healthy MR Database [103], HCP (MGH) [104], BCBM RadioGenomics [105, 106],
+CCNP [107] and EDEN2020 Healthy [108]. Two clinical datasets, BIND and MR-RATE, contribute 70% of
+the scans and 54% of the sessions and subjects, and are the main source of routine clinical acquisitions in
+the corpus. Any researcher with access to the original datasets can reconstruct FOMO3M using our released
+code (see Data availability and Code availability).
+Data organization. All datasets were converted to a common structure following the Brain Imaging Data
+Structure (BIDS) [109], with one compressed NIfTI file per scan. Datasets distributed in DICOM format were
+converted with dcm2niix (v1.0.20241211) [110]. Demographic and clinical information (age, sex, handedness
+and group) was collected from the participant files or publications of each source, the country of acquisition
+from the dataset documentation, and acquisition parameters (manufacturer, scanner model, field strength and
+acquisition type) from the image headers, BIDS sidecar files or dataset documentation, depending on what
+each source provided. Scans were labeled with BIDS suffixes when the sequence could be identified from the
+source metadata, which was possible for 83.3% of scans. Among these, the most frequent were T1-weighted
+(28%), diffusion-weighted (DWI; 19%), T2-weighted (19%) and fluid-attenuated inversion recovery (FLAIR;
+17%) images, followed by susceptibility-weighted (7%) and gradient-echo (5%) images, with the remaining
+5% spread over 11 further sequence types, including a small number of PET scans (Extended Data Fig. 2k).
+Preprocessing. To preserve the original image characteristics, all scans were preprocessed with the minimal
+pipeline of FOMO300K [28]. Scans were reoriented to right–anterior–superior (RAS) orientation and kept
+at their native resolution, without registration to a common template, resampling or skull stripping. As
+the encoder expects a single volume, four-dimensional acquisitions were converted to 3D volumes: diffusion-
+weighted acquisitions were reduced to one image per b-value shell, and multi-volume perfusion acquisitions
+to a single volume (see [28] for details). Scans with fewer than 15 slices were discarded, and functional MRI,
+field maps and ex vivo scans were excluded.
+Metadata. For the dataset statistics reported throughout this paper, metadata were harmonized across
+sources with rule-based mappings. Ages given in different units or as ranges were converted to years, sex
+and handedness labels were mapped to standard categories, manufacturer names were unified across spelling
+variants, and field strengths were converted to tesla. Values that could not be interpreted were treated as
+missing. Group labels reported by the source datasets, which may reflect a diagnosis, a study arm or reported
+medical history, were mapped by keyword matching to seven categories: brain tumor, stroke, dementia,
+neurological disorders, mental disorders, preclinical or prodromal stage, and controls, with labels matching
+none of these assigned to “Others”. Sessions matching several categories were assigned to one, ordered by the
+expected extent of structural changes on MRI: brain tumor > stroke > dementia > neurological disorders
+> mental disorders > preclinical/prodromal > controls. All mappings are available in our released code (see
+Code availability).
+Architecture
+All BIG-FOMO encoders use the Primus architecture [20], a 3D vision transformer (ViT) built from EVA-
+02 blocks [111]. A strided convolution divides an input into non-overlapping tokens of 8 × 8 × 8 voxels. The
+10
+
+
+position of the token is provided by a learned absolute embedding added to the tokens and by 3D rotary
+position embeddings [112] applied in every attention layer. The patch embedding takes a single input channel,
+so each MRI sequence is encoded separately and multi-sequence inputs are combined after the encoder. We
+trained four model sizes, with 97 (B), 331 (L), 610 (H), and 978 (g) million encoder parameters, respectively.
+All checkpoints are released (see Code availability).
+Self-supervised pretraining
+BIG-FOMO encoders were pretrained with a masked autoencoder (MAE) objective [21], modified so that
+the network reconstructs clean image content from a masked and artifact-corrupted input [22] (see Extended
+Data Fig. 1). For each sample, a scan v was drawn uniformly, z-score normalized, cropped to a random 1603
+region, and augmented by spatial transforms (rotation (p = 0.2; up to 10◦about each axis) and scaling
+(p = 0.2; factor 0.85–1.15)), giving u. To ensure stable pretraining, the reconstruction target was clipped
+y = clip(u, −2, 4), and the network input was corrupted using intensity-based augmentations,
+˜x = (cJ ◦· · · ◦c1)(u),
+(1)
+in which each transform cj was applied independently with probability pj and otherwise acted as the identity.
+The target was copied from u before any corruption was applied, so the reconstruction is invariant to intensity-
+based transforms and covariant to spatial transforms. The intensity-based transforms were Gaussian blurring
+(p = 0.1), a smooth multiplicative bias field (p = 0.2), gamma transformation of intensities (p = 0.2), motion
+ghosting (p = 0.1), Gibbs ringing (p = 0.1), simulated low resolution by down- and upsampling (p = 0.1),
+and multiplicative and additive noise (p = 0.1 each). The objective thus combines masked prediction with
+artifact removal. This encourages BIG-FOMO to represent the underlying image content while reducing its
+dependence on nuisance variation from acquisition factors.
+Let M ⊂{1, . . . , N} be a uniformly random subset containing 75% of the token positions following [15].
+Masked tokens were removed before the encoder, so the encoder fθ processed only the 2,000 visible tokens of
+˜x. A decoder gϕ received the encoded tokens with a mask token at each masked position, projected them to
+width 792, and applied two EVA-02 blocks of width 792 with 12 heads, the same for all model sizes, followed
+by a linear layer that predicted the voxel intensities of every patch. With yi ∈R512 the target voxels of patch
+i and ˆyi the prediction, the loss was the mean squared error over masked patches with per-patch normalized
+targets [21],
+LMAE =
+1
+512 |M|
+X
+i∈M
+ˆyi −yi −µi
+p
+σ2
+i + ϵ
+
+2
+2
+,
+(2)
+where µi and σ2
+i are the mean and variance of yi and ϵ = 10−6.
+Configuration. Models were optimized with AdamW [113] (β1 = 0.9, β2 = 0.98, ϵ = 10−6) at a peak
+learning rate of 3 × 10−4 and a weight decay of 0.05 (not applied to biases, normalization parameters, and
+the positional embedding), without gradient clipping and in bfloat16 mixed precision. The learning rate was
+warmed up linearly over the first 5% of steps and then decayed to zero with a cosine schedule. The global
+batch size was kept constant over model sizes at 128. The complete hyperparameter set is listed in the
+released configuration files (see Code Availability).
+Scaling experiments
+We study scaling along three axes: model size, pretraining data and pretraining duration. Pretraining duration
+was varied by the number of samples processed, where one sample is a 1603 crop: 12M, 30M and 100M
+samples at a fixed batch size of 128, corresponding to approximately 94k, 234k and 781k optimization steps.
+Each budget was a separate run with its own learning-rate schedule. All four model sizes were trained at
+every budget on the full training set. To vary the amount of data at fixed compute, we drew random subsets
+of 10% and 50% of FOMO3M and pretrained on each for 30 million samples. Because the budget was fixed,
+these runs differ in data repetition: each training scan was seen on average about 107, 21 and 11 times with
+10%, 50% and 100% of the data, respectively. On the full data, the 12, 30 and 100 million budgets correspond
+to about 4, 11 and 36 passes. We estimated pretraining FLOPs by counting encoder–decoder convolution and
+matrix-multiplication operations per crop (two FLOPs per multiply–accumulate), accounting for masking,
+and multiplying by the number of training samples, and by three to account for forward and backward
+computation, following Kaplan et al. 2020 [114].
+11
+
+
+Comparing convolutional and transformer baselines
+To compare architecture families under matched conditions, we pretrained convolutional residual encoder
+U-Nets (ResEnc) [23] on FOMO3M with the same budgets, in four sizes with 90, 345, 602 and 990 million
+encoder parameters. For the CNNs, we used a masked-image-modeling variant in which random 43-voxel
+cubes covering 60% of the input were set to zero after the corruptions of Eq. (1). The U-Net skip connections
+were removed during pretraining, and the mean squared error was computed over all voxels of the clean
+target. ResEnc models were optimized with AdamW at a learning rate of 10−4 and a weight decay of 3×10−5,
+with the same warmup and cosine schedule as BIG-FOMO. For multi-sequence tasks, the ResEnc models
+were fine-tuned with the sequences stacked as input channels, initializing the first convolution by repeating
+the pretrained single-channel weights and dividing them by K.
+Segmentation network
+Decoder. For segmentation, the pretrained encoder was combined with a convolutional decoder modeled on
+UNETR [115], which we call SegDec (Extended Data Fig. 7). Because the encoder is not hierarchical, features
+were taken from blocks at four evenly spaced depths. The block representations were layer-normalized,
+linearly projected to 256 channels, and arranged on the 203 grid. Each of the three decoder stages halves
+the number of channels while doubling the spatial resolution with successive transposed convolutions before
+concatenating the result with one skip feature map, applying a 3 × 3 × 3 convolution followed by instance
+normalization and a leaky ReLU [116]. Each token covers 512 voxels, so encoder features alone struggle to
+represent boundaries at voxel resolution. SegDec therefore includes a convolutional stem on the raw input,
+with the K sequences as input channels: three 3 × 3 × 3 convolution blocks (strides 1, 2, 2; 16, 32 and 64
+channels) yield feature maps at 1603, 803 and 403 voxels, each concatenated with the upsampled features
+and the fused skip of the decoder stage at that resolution. All decoder and stem weights were initialized
+randomly [117]; only the encoder was initialized from pretraining.
+Late fusion of MRI sequences. Many segmentation tasks provide K > 1 co-registered MRI sequences,
+whereas the encoder was pretrained on single-channel inputs. Stacking the sequences as input channels would
+require modifying the pretrained patch embedding. Instead, each sequence xk was passed separately through
+the same encoder, and the K token sequences were concatenated along the feature dimension and projected
+back to the encoder width by a linear layer. The pretrained encoder is therefore used without modification.
+Because the projection depends on the order of its inputs, the sequence order was fixed for each task. In
+the design search, sharing encoder weights across sequences performed on par with separate per-sequence
+encoders at a fraction of the parameters. Encoder compute grows linearly with K.
+Configuration. Networks were fine-tuned end to end with AdamW (β1 = 0.9, β2 = 0.98, ϵ = 10−6) at a
+learning rate of 1.5×10−4 for SegDec, the stem and the fusion projections, a weight decay of 0.05 (not applied
+to biases, normalization parameters and the positional embedding) and stochastic depth [118] increasing
+linearly with depth to a rate of 0.2 (0.4 for BIG-FOMO-g). Encoder learning rates followed layer-wise decay:
+each layer was trained at γ = 0.65 times the rate of the layer above, starting from the decoder’s 1.5 × 10−4,
+with the final normalization, the L blocks, and the embeddings counted as layers. For the 32-block models
+(BIG-FOMO-H and -G), this decay gives peak learning rates of 10−10 at block 1, 7 × 10−8 at block 16 and
+9 × 10−7 at block 22, meaning the weights of the lower encoder blocks stay close to their pretrained values.
+Training ran for 150 epochs of 250 optimizer steps, with 15 epochs of linear warmup followed by cosine
+decay to zero. Each optimizer step used a batch size of two and 1603 patches. The loss was the unweighted sum
+of a soft Dice loss and the cross-entropy loss. Training patches were sampled with a foreground oversampling
+probability of 0.33 and augmented with rotation (p = 0.2, up to 30◦about each axis), scaling (factor 0.7–1.4),
+mirroring along each axis (p = 0.5), Gaussian blurring, a multiplicative bias field, gamma transformation,
+motion ghosting, Gibbs ringing, simulated low resolution, and multiplicative and additive noise.
+The model from the final epoch was evaluated; validation data were used only for monitoring. Full volumes
+were segmented by sliding-window inference with 1603 windows and an overlap of 50%, summing the logits
+of overlapping windows with uniform weights and without test-time mirroring; predictions were mapped
+back to the native image space before evaluation. In the frozen-encoder experiments, the patch embedding,
+positional embedding, and all encoder blocks were fixed, and only SegDec and the fusion projections were
+trained; stochastic depth was disabled because a frozen encoder must be deterministic, and all other settings
+were unchanged.
+Benchmarks. We evaluated segmentation on 17 tasks built from nine public lesion segmentation datasets
+(Extended Data Fig. 4a,b): chronic stroke lesions in ATLAS v2.0 [119] and R3.0 [120], acute ischemic lesions
+in ISLES’22 [121], white matter hyperintensities in WMH 2017 [122], brain metastases in SBM [123, 124] and
+12
+
+
+UCSF-BMSR [125], and post-treatment glioma in MU-Glioma-Post [126, 127], UCSD-PTGBM [128, 129]
+and IvyGAP [130, 131]. Each task was evaluated in one of two data regimes. In the few-shot regime, models
+were trained on 20 cases. In the full-data regime, the cases of a dataset were split at the subject level into
+40% training, 10% validation, and 50% test, following the same percentage splits as in [15]. In both regimes,
+in-distribution (ID) tasks were trained and tested on the same dataset, whereas out-of-distribution (OOD)
+tasks were trained on one dataset and tested on all cases of another. For WMH 2017, OOD performance
+was assessed across sites, training or testing on data from either Singapore or the Netherlands, respectively.
+Each segmentation task was run with four training splits that share one test set.
+Classification
+Classification was evaluated with frozen encoders and a trained attentive probe, the protocol used to evaluate
+NeuroVFM [18]. Since the MAE pretext task does not explicitly model clustering, its representations are not
+expected to be linearly separable, and the attentive probing results provide a more faithful assessment of
+representation quality than linear probing would. Token representations were extracted from four consecutive
+blocks l⋆, . . . , l⋆+3, where l⋆= ⌊2L/3⌋, individually normalized with the encoder’s final normalization layer,
+and averaged element-wise across blocks. This follows the observation that in masked image modeling the
+final encoder blocks partly take over the reconstruction task, so representation quality peaks at intermediate
+depth [27]. In line with this finding, combining representations from intermediate blocks outperformed using
+representations from the final block alone. For multi-sequence tasks, each sequence was encoded separately,
+and the token sets of all sequences were pooled together as one bag of KN tokens z1, . . . , zKN ∈Rd. This
+fusion has no parameters, so only the probe was trained. The probe is a gated-attention multiple-instance
+pooler [132] with one attention map per class c. The class logits are thus attention-weighted averages of
+per-token logits. Dropout (p = 0.5) was applied to the tokens before both branches, and the probe has no
+normalization or residual connections.
+Configuration. The probe was trained with a binary cross-entropy loss on one-hot targets, with each class
+weighted by the ratio of negative to positive training cases, for 50 epochs with a batch size of 4, gradient
+clipping at a norm of 1.0 and AdamW (β1 = 0.9, β2 = 0.98, weight decay 0.05). Training inputs were
+augmented with rotation (p = 0.2, up to 30◦about each axis), scaling (p = 0.2, factor 0.7–1.4) and mirroring
+along each axis (p = 0.5), applied identically to all sequences of a case. At training and test time, each
+sequence was z-score normalized and center-cropped or padded to 1603 voxels at its native resolution. The
+learning rate was warmed up linearly from 3 × 10−4 to a peak of 1.5 × 10−3 over the first 12.5% of steps
+and then decayed with a cosine schedule towards 3 × 10−6 over a horizon of 1.25 times the training length,
+as in the NeuroVFM implementation. The probe from the epoch with the highest validation AUROC was
+evaluated. The probe hyperparameters, the augmentation, and the readout depth were tuned on two tasks,
+AD/MCI/CN classification and cognitive impairment in MCSA, with the augmentation and readout depth
+additionally tuned on IDH status in UCSF-PDGM.
+Benchmarks. We evaluated classification on 13 tasks covering six clinical problems (Extended Data
+Fig. 4c,d): schizophrenia versus controls in COBRE [133, 134] and SRPBS Open [135]; autism spectrum
+disorder versus typical development in ABIDE-I [136]; cognitively normal versus mild cognitive impairment
+versus Alzheimer’s disease in OASIS-4 [137], I-ADNI [138], WMH-AD [139], VITA [140], EDSD [141] and
+MCSA [142]; and isocitrate dehydrogenase (IDH) mutation and O6-methylguanine-DNA methyltransferase
+(MGMT) promoter methylation status in UCSF-PDGM [143, 144] and UPENN-GBM [145, 146]. For ID
+tasks, 50% of the subjects of a dataset or pooled set of datasets were held out as a fixed test set, and the
+remaining subjects were divided into training (30% of all subjects) and validation (20%) sets in five random
+draws. For OOD tasks, the probe was trained on a source dataset, divided into 70% training and 30% valida-
+tion in five random draws, and tested on all subjects of a target dataset: between SRPBS Open and COBRE
+in both directions, from EDSD to the pooled OASIS-4, I-ADNI, WMH-AD and VITA cohorts, from MCSA
+to EDSD, and from UCSF-PDGM to UPENN-GBM for IDH and MGMT status.
+Evaluation metrics
+For segmentation, with TP, FP and FN the true-positive, false-positive and false-negative voxels of a class
+in a test case, we report the Dice similarity coefficient, DSC = 2TP/(2TP + FP + FN), and volumetric
+similarity, VS = 1 −|FN −FP|/(2TP + FP + FN), computed in the native image space. A case in which
+both prediction and reference are empty for a class was excluded for that class; a case in which only one
+of them is empty scores zero. Scores were averaged over test cases for each foreground class and then over
+classes. For the glioma tasks, the classes were the whole tumor, tumor core, and enhancing tumor regions.
+13
+
+
+For classification, we report the area under the receiver operating characteristic curve (AUROC), the area
+under the precision–recall curve (AUPRC, computed as average precision) and the F1 score. All three were
+computed one-versus-rest for each class from that class’s logit and macro-averaged over classes, including
+both classes of binary tasks; for the F1 score, each class was predicted positive if its logit was positive.
+AUROC was the primary metric. Results are reported as mean over training splits (four for segmentation,
+five for classification).
+Baselines
+We compared BIG-FOMO with three groups of methods: (1) Published foundation models, each with its
+own pretraining data, architecture, and training recipe: the convolutional and transformer nnFoundation
+models [16], NeuroVFM [18], BrainIAC [17], MARS [147] and BrainSegFounder [148]. (2) Self-supervised
+baselines from the OpenMind benchmark [15], which share pretraining data and architectures and therefore
+isolate the effect of the pretraining objective: MAE [21], SimCLR [10], VoCo [149] and VolumeFusion [150],
+each with both ResEnc-L and Primus-M encoders. (3) As a supervised baseline, nnU-Net [19] was trained
+from scratch.
+Hardware and software
+Pretraining was run on the Gefion supercomputer (Danish Centre for AI Innovation) on nodes with eight
+NVIDIA H100 80 GB GPUs each, using two nodes for BIG-FOMO-B and -L and four nodes for BIG-FOMO-
+H and -G. Fine-tuning and probing were run on the MeluXina supercomputer (EuroHPC) on NVIDIA A100
+40 GB GPUs, with one GPU per run. All models were implemented in Python (3.11.3 for pretraining, 3.13.1
+for fine-tuning and probing) with PyTorch 2.6.0 [151], PyTorch Lightning 2.4.0, Hydra (1.3.2 and 1.3.4),
+timm 1.0.14 and NumPy (2.4.4 and 2.5.1); Training used bfloat16 mixed precision and distributed data
+parallelism. Fine-tuning used gradient checkpointing for the four-sequence tasks of BIG-FOMO-g.
+Data availability
+All datasets used for pretraining (FOMO3M) and evaluation are available from their original sources,
+as listed in Extended Data Figs. 3 and 4, respectively. We document how to reproduce FOMO3M at
+https://huggingface.co/datasets/FOMO-MRI/FOMO3M, and provide code to preprocess each dataset in the
+asparagus preprocessing repository (https://github.com/sllambias/asparagus preprocessing).
+Code availability
+The code used for pretraining, fine-tuning and evaluation is publicly available at https://github.com/
+sllambias/asparagus. All pretrained BIG-FOMO checkpoints (BIG-FOMO-B, -L, -H and -g) are available on
+Hugging Face at https://huggingface.co/collections/FOMO-MRI/big-fomo.
+References
+[28] Cerri, S. et al. A large-scale heterogeneous 3D magnetic resonance brain imaging dataset for self-
+supervised learning. Scientific Data (2026).
+[29] Cerri, S. et al. FOMO300K: A large-scale heterogeneous 3D magnetic resonance brain imaging dataset.
+Hugging Face (2026). URL https://huggingface.co/datasets/FOMO-MRI/FOMO300K.
+[30] LaBella, D. et al.
+The ASNR-MICCAI Brain Tumor Segmentation (BraTS) Challenge 2023:
+Intracranial Meningioma. arXiv preprint arXiv:2305.07642 (2023).
+[31] Adewole, M. et al. Brain tumor segmentation in Sub-Saharan Africa patient population: The BraTS-
+Africa challenge. Neuro-Oncology Advances 8, vdag082 (2026).
+[32] Baid, U. et al. The RSNA-ASNR-MICCAI BraTS 2021 Benchmark on Brain Tumor Segmentation and
+Radiogenomic Classification (2021). URL https://arxiv.org/abs/2107.02314. arXiv:2107.02314.
+[33] Moawad, A. W. et al. The Brain Tumor Segmentation-Metastases (BraTS-METS) Challenge 2023:
+Brain Metastasis Segmentation on Pre-treatment MRI. ArXiv arXiv–2306 (2024).
+14
+
+
+[34] Kazerooni, A. F. et al. The brain tumor segmentation (BraTS) challenge 2023: focus on pediatrics
+(CBTN-CONNECT-DIPGR-ASNR-MICCAI BraTS-PEDs). ArXiv arXiv–2305 (2024).
+[35] Simpson, A. L. et al. A large annotated medical image dataset for the development and evaluation of
+segmentation algorithms. arXiv preprint arXiv:1902.09063 (2019).
+[36] Menze, B. H. et al. The multimodal brain tumor image segmentation benchmark (BRATS). IEEE
+Transactions on Medical Imaging 34, 1993–2024 (2014).
+[37] Bakas, S. et al. Advancing the cancer genome atlas glioma MRI collections with expert segmentation
+labels and radiomic features. Scientific data 4, 1–13 (2017).
+[38] Bakas, S. et al.
+Identifying the best machine learning algorithms for brain tumor segmentation,
+progression assessment, and overall survival prediction in the BRATS challenge.
+arXiv preprint
+arXiv:1811.02629 (2018).
+[39] IXI. http://brain-development.org/ixi-dataset/.
+[40] Tobe, R. H. et al. A longitudinal resource for studying connectome development and its psychiatric
+associations during childhood. Scientific data 9, 300 (2022).
+[41] Lowe, M., Beall, E. & Phillips, M. ClevelandCCF. Released under Creative Commons Attribution-
+NonCommercial (CC BY-NC) license. https://fcon 1000.projects.nitrc.org/indi/retro/ClevelandCCF.
+html.
+[42] Wogu, E. et al. A labeled Clinical-MRI dataset of Nigerian brains. Scientific Data 12, 518 (2025).
+[43] Pereira-Sanchez, V. et al. Cl´ınica Universidad de Navarra Methylphenidate (CUNMET) Study. Interna-
+tional Neuroimaging Data-sharing Initiative http://fcon 1000.projects.nitrc.org/indi/retro/CUNMET.
+html (2017–2021).
+[44] Milham, M. P., Craddock, C., O’Connor, D. & the ACPI Team.
+Addiction Connectome Prepro-
+cessed Initiative (ACPI). Released under Creative Commons Attribution-NonCommercial (CC BY-NC)
+license. https://fcon 1000.projects.nitrc.org/indi/ACPI/html/index.html.
+[45] Milham, M. P., Fair, D. & the ADHD-200 Steering Committee. ADHD-200 Sample. Released for
+non-commercial research purposes. https://fcon 1000.projects.nitrc.org/indi/adhd200/.
+[46] Alkemade, A. et al.
+The Amsterdam Ultra-high field adult lifespan database (AHEAD): A freely
+available multimodal 7 Tesla submillimeter magnetic resonance imaging database. NeuroImage 221,
+117200 (2020).
+[47] Forstmann, B. U. et al. Multi-modal ultra-high resolution structural 7-Tesla MRI data repository.
+Scientific data 1, 1–8 (2014).
+[48] Geeraert, B. L., Chamberland, M., Lebel, R. M. & Lebel, C. Multimodal principal component analysis
+to identify major features of white matter structure and links to reading. PloS one 15, e0233244 (2020).
+[49] Haast, R. A. et al.
+Effects of MP2RAGE B1+ sensitivity on inter-site T1 reproducibility and
+hippocampal morphometry at 7T. Neuroimage 224, 117373 (2021).
+[50] Valdes-Sosa, P. A. et al. The Cuban Human Brain Mapping Project, a young and middle age population-
+based EEG, MRI, and cognition dataset. Scientific Data 8, 45 (2021).
+[51] Reynolds, J. E., Long, X., Paniukov, D., Bagshawe, M. & Lebel, C.
+Calgary Preschool magnetic
+resonance imaging (MRI) dataset. Data in brief 29, 105224 (2020).
+[52] Zuo, X.-N., Milham, M. P. & the CoRR Consortium. Consortium for Reliability and Reproducibility
+(CoRR).
+Released for non-commercial research purposes. https://fcon 1000.projects.nitrc.org/indi/
+CoRR.html.
+15
+
+
+[53] O’Connor, D. et al. Healthy Brain Network Serial Scanning Initiative (HBN-SSI). Shared via INDI /
+1000 Functional Connectomes Project, non-commercial research use only.
+https://fcon 1000.projects.nitrc.org/indi/hbn ssi/.
+[54] Biswal, B. B. et al. Toward discovery science of human brain function. Proceedings of the National
+Academy of Sciences 107, 4734–4739 (2010).
+[55] Alexander, L. M. et al. An open resource for transdiagnostic research in pediatric mental health and
+learning disorders. Scientific data 4, 1–26 (2017).
+[56] Beijing Normal University, State Key Laboratory of Cognitive Neuroscience and Learning Enhanced
+Sample. https://fcon 1000.projects.nitrc.org/indi/retro/BeijingEnhanced.html.
+[57] Akinci D’Antonoli, T. et al.
+Development and evaluation of deep learning models for automated
+estimation of myelin maturation using pediatric brain MRI scans. Radiology: Artificial Intelligence 5,
+e220292 (2023).
+[58] Lyu, M. et al.
+M4Raw: A multi-contrast, multi-repetition, multi-channel MRI k-space dataset for
+low-field MRI research. Scientific Data 10, 264 (2023).
+[59] Southwest University Longitudinal Imaging Multimodal (SLIM) Brain Data Repository: A Long-term
+Test-Retest Sample of Young Healthy Adults in Southwest China. https://fcon 1000.projects.nitrc.
+org/indi/retro/southwestuni qiu index.html.
+[60] Parkinson’s Disease Datasets. https://fcon 1000.projects.nitrc.org/indi/retro/parkinsons.html.
+[61] McNabb, C. B. et al. WAND: A multi-modal dataset integrating advanced MRI, MEG, and TMS for
+multi-scale brain analysis. Scientific Data 12, 220 (2025).
+[62] Wayne State Study 10 Dataset. https://fcon 1000.projects.nitrc.org/indi/retro/wayne 10.html.
+[63] Chadha, S. et al. An 11,000-Study Open-Access Dataset of Longitudinal Magnetic Resonance Images
+of Brain Metastases. arXiv preprint arXiv:2506.14021 (2025).
+[64] Chadha, S. et al. Yale longitudinal dataset of brain metastases on MRI with associated clinical data
+(Yale-Brain-Mets-Longitudinal) (2025).
+[65] Yale High-Resolution Controls Dataset.
+https://fcon 1000.projects.nitrc.org/indi/retro/yale hires.
+html.
+[66] Marcus, D. S. et al. Open Access Series of Imaging Studies (OASIS): cross-sectional MRI data in
+young, middle aged, nondemented, and demented older adults. Journal of Cognitive Neuroscience 19,
+1498–1507 (2007).
+[67] Marcus, D. S., Fotenos, A. F., Csernansky, J. G., Morris, J. C. & Buckner, R. L. Open access series
+of imaging studies: longitudinal MRI data in nondemented and demented older adults. Journal of
+Cognitive Neuroscience 22, 2677–2684 (2010).
+[68] Buckner, R. L., Roffman, J. L. & Smoller, J. W. Brain genomics superstruct project (GSP) (2014).
+[69] Van Essen, D. C. et al. The WU-Minn human connectome project: an overview. Neuroimage 80, 62–79
+(2013).
+[70] Sotiropoulos, S. N. et al. Effects of image reconstruction on fiber orientation mapping from multichannel
+diffusion MRI: reducing the noise floor using SENSE. Magnetic resonance in medicine 70, 1682–1689
+(2013).
+[71] Karayanidis, F. et al.
+The Age-ility Project (Phase 1): Structural and functional imaging and
+electrophysiological data repository. Neuroimage 124, 1137–1142 (2016).
+16
+
+
+[72] Maschke, C. et al. The Brain Imaging and Neurophysiology Dataset of large-scale multimodal neural
+data. Scientific Data (2026).
+[73] Forithmus. MR-RATE. Hugging Face, https://huggingface.co/datasets/Forithmus/MR-RATE. CC
+BY-NC-SA 4.0.
+[74] Mueller, S. G. et al. The Alzheimer’s disease neuroimaging initiative. Neuroimaging Clinics of North
+America 15, 869 (2005).
+[75] Jack Jr, C. R. et al. The Alzheimer’s disease neuroimaging initiative (ADNI): MRI methods. Journal of
+Magnetic Resonance Imaging: An Official Journal of the International Society for Magnetic Resonance
+in Medicine 27, 685–691 (2008).
+[76] O’Bryant, S. E. et al. The Health & Aging Brain among Latino Elders (HABLE) study methods and
+participant characteristics. Alzheimer’s & Dementia: Diagnosis, Assessment & Disease Monitoring 13,
+e12202 (2021).
+[77] Petersen, M. E. et al.
+Health and aging brain study–health disparities (HABS-HD) methods and
+partner characteristics. Alzheimer’s & Dementia: Translational Research & Clinical Interventions 11,
+e70140 (2025).
+[78] Marek, K. et al. The Parkinson progression marker initiative (PPMI). Progress in neurobiology 95,
+629–635 (2011).
+[79] Baker, L. D. et al. Study design and methods: US study to protect brain health through lifestyle
+intervention to reduce risk (US POINTER). Alzheimer’s & Dementia 20, 769–782 (2024).
+[80] LaMontagne, P. J. et al. OASIS-3: longitudinal neuroimaging, clinical, and cognitive dataset for normal
+aging and Alzheimer disease. medrxiv 2019–12 (2019).
+[81] Beekly, D. L. et al. The National Alzheimer’s Coordinating Center (NACC) database: the uniform
+data set. Alzheimer Disease & Associated Disorders 21, 249–258 (2007).
+[82] SCAN: Standardized Centralized Alzheimer’s and Related Dementias Neuroimaging.
+SCAN neu-
+roimaging data (NIA U24 AG067418), distributed by the National Alzheimer’s Coordinating Center.
+https://scan.naccdata.org/.
+[83] Frontotemporal Lobar Degeneration Neuroimaging Initiative. NIFD/FTLDNI: Neuroimaging in fron-
+totemporal dementia.
+https://memory.ucsf.edu/research/studies/nifd.
+Data disseminated by the
+Laboratory of Neuro Imaging, University of Southern California.
+[84] Sperling, R. A. et al.
+The A4 study: stopping AD before symptoms begin?
+Science translational
+medicine 6, 228fs13–228fs13 (2014).
+[85] Sperling, R. A. et al. Association of factors with elevated amyloid burden in clinically normal older
+individuals. JAMA neurology 77, 735–745 (2020).
+[86] Rabinovici, G. D. et al. Association of amyloid positron emission tomography with subsequent change
+in clinical management among medicare beneficiaries with mild cognitive impairment or dementia.
+Jama 321, 1286–1294 (2019).
+[87] Breitner, J., Poirier, J., Etienne, P. & Leoutsakos, J. Rationale and structure for a new center for
+studies on prevention of Alzheimer’s disease (StoP-AD). The Journal of Prevention of Alzheimer’s
+Disease 1–7 (2016).
+[88] Ellis, K. A. et al. The Australian Imaging, Biomarkers and Lifestyle (AIBL) study of aging: method-
+ology and baseline characteristics of 1112 individuals recruited for a longitudinal study of Alzheimer’s
+disease. International psychogeriatrics 21, 672–687 (2009).
+[89] Weiner, M. W. et al. Effects of traumatic brain injury and posttraumatic stress disorder on Alzheimer’s
+disease in veterans, using the Alzheimer’s Disease Neuroimaging Initiative. Alzheimer’s & dementia
+17
+
+
+10, S226–S235 (2014).
+[90] 4-Repeat Tauopathy Neuroimaging Initiative.
+4RTNI: 4-repeat tauopathy neuroimaging initiative.
+https://memory.ucsf.edu/research/studies/4rtni.
+Data disseminated by the Laboratory of Neuro
+Imaging, University of Southern California (http://4rtni-ftldni.ini.usc.edu);.
+[91] Mazziotta, J. et al.
+A probabilistic atlas and reference system for the human brain: International
+Consortium for Brain Mapping (ICBM). Philosophical Transactions of the Royal Society of London.
+Series B: Biological Sciences 356, 1293–1322 (2001).
+[92] Ge, J. et al. Increasing diversity in connectomics with the Chinese Human Connectome Project. Nature
+Neuroscience 26, 163–172 (2023).
+[93] Salum, G. A. et al. High risk cohort study for psychiatric disorders in childhood: rationale, design,
+methods and preliminary results. International Journal of Methods in Psychiatric Research 24, 58–73
+(2015).
+[94] Kiddle, B. et al.
+Cohort profile: the NSPN 2400 Cohort: a developmental sample supporting the
+Wellcome Trust NeuroScience in Psychiatry Network. International journal of epidemiology 47, 18–19g
+(2018).
+[95] Satterthwaite, T. D. et al. Neuroimaging of the Philadelphia neurodevelopmental cohort. Neuroimage
+86, 544–553 (2014).
+[96] Satterthwaite, T. D. et al. The Philadelphia Neurodevelopmental Cohort: A publicly available resource
+for the study of normal and abnormal brain development in youth. Neuroimage 124, 1115–1119 (2016).
+[97] Gao, P. et al. A Chinese multi-modal neuroimaging data release for increasing diversity of human brain
+mapping. Scientific Data 9, 286 (2022).
+[98] Gao, P., Dong, H.-M., Wang, Y.-S., Yu, C.-S. & Zuo, X.-N. Imaging Chinese Young Brains (I See Your
+Brain) (2025). URL https://doi.org/10.11922/sciencedb.00740.
+[99] Tian, Q. et al. Comprehensive diffusion MRI dataset for in vivo human brain microstructure mapping
+using 300 mT/m gradients. Scientific data 9, 7 (2022).
+[100] Malone, I. B. et al. MIRIAD—Public release of a multiple time point Alzheimer’s MR imaging dataset.
+NeuroImage 70, 33–36 (2013).
+[101] Castellano, A. et al.
+EDEN2020 Human Brain MRI Datasets for Brain Glioma Patients.
+Zenodo
+(2020). URL https://doi.org/10.5281/zenodo.5714812.
+[102] Pieri, V. et al. Along-tract statistics of neurite orientation dispersion and density imaging diffusion
+metrics to enhance MR tractography quantitative analysis in healthy controls and in patients with
+brain tumors. Human Brain Mapping 42, 1268–1286 (2021).
+[103] Bullitt, E. et al. Vessel tortuosity and brain tumor malignancy: a blinded study. Academic radiology
+12, 1232–1240 (2005).
+[104] Fan, Q. et al. MGH–USC Human Connectome Project datasets with ultra-high b-value diffusion MRI.
+Neuroimage 124, 1108–1114 (2016).
+[105] Taha, B. et al. MRI dataset of metastatic breast cancer to the brain with Expert-reviewed segmen-
+tations and Tumor-derived radiomic features (BCBM-RadioGenomics)(Version 1)[Dataset]. Cancer
+Imaging Archive (2025). URL https://doi.org/10.7937/RRSE-W278.
+[106] Taha, B. R. et al. An Integrated Dataset of Metastatic Breast Cancer to the Brain with Imaging,
+Radiomics, and Tumor Genetics. Scientific Data 12, 1851 (2025).
+[107] Liu, S. et al. Chinese color nest project: An accelerated longitudinal brain-mind cohort. Developmental
+cognitive neuroscience 52, 101020 (2021).
+18
+
+
+[108] Castellano, A., Pieri, V., Galvan, S., Rodriguez y Baena, F. & Falini, A. EDEN2020 Human Brain
+MRI Datasets for Healthy Volunteers. Zenodo (2019). URL https://doi.org/10.5281/zenodo.3994749.
+[109] Gorgolewski, K. J. et al. The brain imaging data structure, a format for organizing and describing
+outputs of neuroimaging experiments. Scientific data 3, 160044 (2016).
+[110] Li, X., Morgan, P. S., Ashburner, J., Smith, J. & Rorden, C. The first step for neuroimaging data
+analysis: DICOM to NIfTI conversion. Journal of Neuroscience Methods 264, 47–56 (2016).
+[111] Fang, Y. et al. EVA-02: A visual representation for neon genesis. Image and Vision Computing 149,
+105171 (2024).
+[112] Su, J. et al. RoFormer: Enhanced Transformer with Rotary Position Embedding. Neurocomputing
+568, 127063 (2024).
+[113] Loshchilov, I. & Hutter, F. Decoupled Weight Decay Regularization.
+International Conference on
+Learning Representations (ICLR) (2019). URL https://openreview.net/forum?id=Bkg6RiCqY7.
+[114] Kaplan, J. et al. Scaling laws for neural language models. arXiv preprint arXiv:2001.08361 (2020).
+[115] Hatamizadeh, A. et al. UNETR: Transformers for 3D Medical Image Segmentation. 2022 IEEE/CVF
+Winter Conference on Applications of Computer Vision (WACV), 1748–1758 (Ieee, 2022).
+[116] Maas, A. L., Hannun, A. Y., Ng, A. Y. et al. Rectifier nonlinearities improve neural network acoustic
+models. Proc. icml, Vol. 30, 3 (Atlanta, GA, 2013).
+[117] He, K., Zhang, X., Ren, S. & Sun, J. Delving Deep into Rectifiers: Surpassing Human-Level Performance
+on ImageNet Classification. Proceedings of the IEEE International Conference on Computer Vision,
+1026–1034 (2015).
+[118] Huang, G., Sun, Y., Liu, Z., Sedra, D. & Weinberger, K. Q. Deep Networks with Stochastic Depth.
+European Conference on Computer Vision, 646–661 (Springer, 2016).
+[119] Liew, S.-L. et al.
+A large, curated, open-source stroke neuroimaging dataset to improve lesion
+segmentation algorithms. Scientific data 9, 320 (2022).
+[120] Anatomical Tracings of Lesions After Stroke (ATLAS), Release R3.0.
+International Neuroimaging
+Data-sharing Initiative (INDI). URL https://fcon 1000.projects.nitrc.org/indi/retro/atlas.html.
+[121] Hernandez Petzsche, M. R. et al. ISLES 2022: A multi-center magnetic resonance imaging stroke lesion
+segmentation dataset. Scientific data 9, 762 (2022).
+[122] Kuijf, H. J. et al. Standardized Assessment of Automatic Segmentation of White Matter Hyperinten-
+sities and Results of the WMH Segmentation Challenge. IEEE Transactions on Medical Imaging 38,
+2556–2568 (2019).
+[123] Grøvik, E. et al. BrainMetShare: Brain Metastases MRI Dataset (2019).
+[124] Grøvik, E. et al. Deep Learning Enables Automatic Detection and Segmentation of Brain Metastases
+on Multisequence MRI. Journal of Magnetic Resonance Imaging 51, 175–182 (2019).
+[125] Rudie, J. D. et al. The university of California San Francisco brain metastases stereotactic radiosurgery
+(UCSF-BMSR) MRI dataset. Radiology: Artificial Intelligence 6, e230126 (2024).
+[126] Dhemesh, Y. et al.
+University of missouri post-operative glioma dataset (MU-Glioma-Post).
+The
+Cancer Imaging Archive (2025). Version 1 [Data set].
+[127] Mahmoud, E. et al. MU-Glioma Post: A comprehensive dataset of automated MR multi-sequence
+segmentation and clinical features. Scientific data 12, 1847 (2025).
+19
+
+
+[128] Gagnon, L. et al. The University of California San Diego annotated post-treatment high-grade glioma
+multimodal MRI dataset (UCSD-PTGBM). The Cancer Imaging Archive (2025). Version 3 [Data set].
+[129] Gagnon, L. et al.
+The University of California San Diego Post-Treatment Glioblastoma (UCSD-
+PTGBM) annotated multimodal MRI Dataset. Scientific data 13, 183 (2026).
+[130] Shah, N., Feng, X., Lankerovich, M., Puchalski, R. B. & Keogh, B. Data from Ivy Glioblastoma Atlas
+Project (IvyGAP). The Cancer Imaging Archive (2016). [Data set].
+[131] Puchalski, R. B. et al. An anatomic transcriptional atlas of human glioblastoma. Science 360, 660–663
+(2018).
+[132] Ilse, M., Tomczak, J. & Welling, M. Attention-based Deep Multiple Instance Learning. International
+Conference on Machine Learning, 2127–2136 (Pmlr, 2018).
+[133] Aine, C. J. et al.
+Multimodal neuroimaging in schizophrenia: description and dissemination.
+Neuroinformatics 15, 343–364 (2017).
+[134] Aine, C. et al. COBRE. Released under Creative Commons Attribution-NonCommercial (CC BY-NC)
+license. https://fcon 1000.projects.nitrc.org/indi/retro/cobre.html.
+[135] Tanaka, S. C. et al. A multi-site, multi-disorder resting-state magnetic resonance image database.
+Scientific data 8, 227 (2021).
+[136] Di Martino, A. et al. The autism brain imaging data exchange: towards a large-scale evaluation of the
+intrinsic brain architecture in autism. Molecular psychiatry 19, 659–667 (2014).
+[137] Koenig, L. N. et al. Select Atrophied Regions in Alzheimer disease (SARA): An improved volumetric
+model for identifying Alzheimer disease dementia. NeuroImage: Clinical 26, 102248 (2020).
+[138] Cavedo, E. et al. The Italian Alzheimer’s Disease Neuroimaging Initiative (I-ADNI): Validation of
+structural MR imaging. Journal of Alzheimer’s Disease 40, 941–952 (2014).
+[139] Tu, M.-C. et al. Hyperhomocysteinemia in Alzheimer dementia patients and cognitive decline after 6
+months follow-up period. Acta Neurol Taiwan 19, 168–77 (2010).
+[140] Fischer, P. et al. Vienna Transdanube Aging “VITA”: study design, recruitment strategies and level
+of participation. Journal of Neural Transmission. Supplementum 62, 105–116 (2002).
+[141] Brueggen, K. et al. The European DTI Study on Dementia—A multicenter DTI and MRI study on
+Alzheimer’s disease and mild cognitive impairment. Neuroimage 144, 305–308 (2017).
+[142] Roberts, R. O. et al. The Mayo Clinic Study of Aging: design and sampling, participation, baseline
+measures and sample characteristics. Neuroepidemiology 30, 58–69 (2008).
+[143] Calabrese, E. et al.
+The University of California San Francisco Preoperative Diffuse Glioma MRI
+(UCSF-PDGM). The Cancer Imaging Archive (2022). [Data set].
+[144] Calabrese, E. et al. The University of California San Francisco preoperative diffuse glioma MRI dataset.
+Radiology: Artificial Intelligence 4, e220058 (2022).
+[145] Bakas, S. et al. Multi-parametric magnetic resonance imaging (mpMRI) scans for de novo Glioblastoma
+(GBM) patients from the University of Pennsylvania Health System (UPENN-GBM). The Cancer
+Imaging Archive (2021). Version 2 [Data set].
+[146] Bakas, S. et al. The University of Pennsylvania glioblastoma (UPenn-GBM) cohort: advanced MRI,
+clinical, genomics, & radiomics. Scientific data 9, 453 (2022).
+[147] Qiu, Z. et al. Large-scale multi-sequence pretraining for generalizable MRI analysis in versatile clinical
+applications. Nature Biomedical Engineering 1–13 (2026).
+20
+
+
+[148] Cox, J. et al. BrainSegFounder: Towards 3D foundation models for neuroimage segmentation. Medical
+Image Analysis 97, 103301 (2024).
+[149] Wu, L., Zhuang, J. & Chen, H. VoCo: A Simple-yet-Effective Volume Contrastive Learning Frame-
+work for 3D Medical Image Analysis. 2024 IEEE/CVF Conference on Computer Vision and Pattern
+Recognition (CVPR), 22873–22882 (IEEE, 2024).
+[150] Wang, G. et al. MIS-FM: 3D Medical Image Segmentation using Foundation Models Pretrained on a
+Large-Scale Unannotated Dataset. arXiv preprint arXiv:2306.16925 (2023).
+[151] Paszke, A. et al. PyTorch: An Imperative Style, High-Performance Deep Learning Library. Advances
+in neural information processing systems 32 (2019).
+Funding.
+Asbjørn Munk has received funding from the Danish Data Science Academy, which is funded by
+the Novo Nordisk Foundation (NNF21SA0069429) and Villum Fonden (40516). Stefano Cerri has received
+funding from the Lundbeck Foundation (R449-2023-1512). Jakob Ambsdorf has received funding from the
+DIREC project FairFM (U02).
+Computational resources were provided by the Danish Centre for AI Innovation through the Gefion AI
+supercomputer, funded by the Novo Nordisk Foundation (grant number 0104988), and by the European High
+Performance Computing Joint Undertaking (EuroHPC JU) through access to the MeluXina supercomputer
+under the AI Factory for Science and Collaborative EU Projects call (project EHPC-AIF-2026SC01-054).
+21
+
+
+Input MRI
+Intensity corruption
+Target MRI
+Spatial augmentations
+Patchify
++ flatten
+Patchify
++ flatten
+Mask 75%
+Primus
+ViT encoder
++ mask tokens
+MAE decoder
+Augmentation
+reversal
+Token-wise
+masked MSE
+Output tokens
+patch 8x8x8
+grid  20x20x20
+embed learned
+N:    8000
+keep: 2000
+mask: 6000
+BIG-FOMO-H
+L=32, D=1248
+heads=16
+L=2, D=792
+heads=12
+EVA-02 blocks
+160x160x160
+C=1
+clip [-2, 4]
+reshape, flatten
+8000 x 512
+per-patch norm
+6000 x 512
+norm eps=1e-6
+8000 x 512
+512 voxels/patch
+Extended Data Fig. 1
+Self-supervised pretraining via masked image reconstruction with augmentation reversal.
+Spatial augmentations are applied to a 1603 MRI crop, followed by intensity corruptions applied only to the encoder input. The
+input is divided into non-overlapping 83 patches, of which 75% are randomly masked. The Primus vision transformer processes
+only the 2,000 visible tokens. A lightweight MAE decoder combines the encoded representations with learned mask tokens to
+reconstruct the original image content. The pretraining objective minimizes the mean squared error between predicted and
+per-patch normalized target intensities over the masked patches, encouraging the encoder to learn representations invariant to
+intensity corruptions and equivariant to spatial transformations. The encoder configuration shown corresponds to BIG-FOMO-
+H, while the decoder architecture is shared across all model sizes.
+22
+
+
+0
+20
+40
+60
+80
+100
+Age (years)
+0
+5k
+10k
+15k
+20k
+25k
+30k
+Sessions
+Sessions
+Mean: 49.9 years
+Density (KDE)
+0.000
+0.005
+0.010
+0.015
+0.020
+Density
+0
+25k
+50k
+75k
+Sessions
+Controls
+Stroke
+Brain Tumor
+Dementia
+Neurological Disorders
+Mental Disorders
+Preclinical/Prodromal
+Others
+70,201 (27%)
+56,618 (21%)
+48,081 (18%)
+25,163 (10%)
+16,259 (6%)
+5,374 (2%)
+3,922 (1%)
+38,724 (15%)
+0
+150k
+300k
+Sessions
+F
+M
+179,510 (54%)
+153,602 (46%)
+0
+10k
+20k
+Sessions
+R
+L
+A
+16,493 (91%)
+1,490 (8%)
+206 (1%)
+0
+400k
+800k
+1.2M
+Scans
+Siemens
+Philips
+GE
+Others
+922,183 (66%)
+343,832 (24%)
+134,461 (10%)
+2,923 (0.2%)
+0
+300k
+600k
+900k
+Scans
+2D
+3D
+671,730 (51%)
+656,387 (49%)
+North America
+South America
+Europe
+Africa
+Asia
+Oceania
+No data
+0.3–
+0.35
+1.5
+3
+4
+7
+Field strength (T)
+0
+200k
+400k
+600k
+800k
+1M
+Scans
+3k
+(0.2%)
+510k
+(38%)
+832k
+(61%)
+2k
+(0.1%)
+9k
+(0.7%)
+<0.5
+1
+2
+3
+4
+5
+6
+≥7
+Slice thickness (mm)
+0
+200k
+400k
+600k
+800k
+Scans
+6k
+(0.2%)
+171k
+(6%)
+752k
+(27%)
+128k
+(5%)
+263k
+(9%)
+122k
+(4%)
+119k
+(4%) 70k
+(2%)
+141k
+(5%)
+140k
+(5%)
+183k
+(7%)
+218k
+(8%)
+356k
+(13%)
+97k
+(3%) 34k
+(1%)
+0
+60k
+120k
+180k
+Scans
+Vida
+Achieva dStream
+Avanto
+Amira
+Ingenia
+TrioTim
+Prisma fit
+Skyra
+Achieva
+Prisma
+Sola
+ConnectomS
+DISCOVERY MR750
+Signa HDxt
+Verio
+150,596 (11%)
+147,877 (11%)
+141,640 (10%)
+114,628 (8%)
+114,341 (8%)
+96,835 (7%)
+87,395 (6%)
+86,288 (6%)
+56,944 (4%)
+50,006 (4%)
+44,969 (3%)
+36,125 (3%)
+32,562 (2%)
+30,029 (2%)
+29,405 (2%)
+Manufacturer
+Siemens
+Philips
+GE
+0
+250k
+500k
+750k
+Scans
+T1w
+DWI
+T2w
+FLAIR
+SWI
+GRE
+PET
+Angio
+ASL
+T1c
+PDw
+MP2RAGE
+Perfusion
+CBF
+UNIT1
+662,117 (28%)
+445,660 (19%)
+431,943 (19%)
+389,467 (17%)
+158,331 (7%)
+113,646 (5%)
+38,795 (2%)
+33,621 (1%)
+23,010 (1.0%)
+13,493 (0.6%)
+7,730 (0.3%)
+4,819 (0.2%)
+3,389 (0.1%)
+1,757 (0.1%)
+1,634 (0.1%)
+Modality
+Anatomical
+Diffusion
+PET
+Perfusion
+a) Age
+n = 321,528 (87% of sessions)
+b) Subject groups
+n = 264,342 (71% of sessions)
+c) Sex
+n = 333,112 (90% of sessions)
+d) Handedness
+n = 18,189 (5% of sessions)
+e) Manufacturers
+n = 1,403,399 (50% of scans)
+f) Acquisition type
+n = 1,328,117 (47% of scans)
+g) Acquisition countries
+44 countries, 6 continents
+h) Field strength
+n = 1,355,885 (48% of scans)
+i) Slice thickness
+n = 2,800,476 (100% of scans)
+j) Top 15 scanner models
+n = 1,393,329 (50% of scans)
+k) Top 15 sequences
+n = 2,333,496 (83% of scans)
+Extended Data Fig. 2 Overview of the FOMO3M pretraining corpus. a, Age at scan session, with kernel density
+estimate (KDE) and mean. b, Subject groups. c, Sex. d, Handedness (R, right; L, left; A, ambidextrous). e, Scanner manufacturer.
+f, Acquisition type (2D or 3D). g, Countries in which at least one scan was acquired. h, Magnetic field strength; field strengths
+with fewer than 300 scans are not shown. i, Slice thickness. Values are read from image headers and may reflect resampling
+applied in the source dataset. j, The 15 most frequent scanner models, coloured by manufacturer. k, The 15 most frequent
+sequence types, coloured by image modality. Panels a–d are counted per session and panels e, f and h–k per scan. Each panel
+includes only the sessions or scans for which that variable was recorded; panel titles give this number (n) and its share of the
+corpus, and bar percentages are calculated out of n. Individual dataset overviews are given in Extended Data Fig. 3. More
+information about FOMO3M is provided in the Method section.
+23
+
+
+Dataset
+BIND
+MR-RATE
+FOMO300K
+ADNI
+HABS-HD
+PPMI
+U.S. POINTER
+OASIS-3
+NACC
+SCAN
+FTLDNI (NIFD)
+A4/LEARN
+IDEAS
+PREVENT-AD
+AIBL
+ADNI-DOD
+4RTNI
+ICBM
+CHCP
+BHRC
+NSPN-U-Change
+PNC
+ISYB
+MGH CDMD
+MIRIAD
+EDEN2020
+Healthy MR Database
+HCP (MGH)
+BCBM RadioGenomics
+CCNP
+EDEN2020 Healthy
+FOMO3M
+37.3k
+82.9k
+58.7k
+3,094
+4,386
+3,259
+983
+1,378
+5,371
+6,401
+346
+4,486
+10.4k
+308
+852
+306
+126
+494
+365
+610
+305
+1,601
+215
+26
+69
+29
+109
+35
+165
+195
+15
+225k
+Subjects
+101k
+97.3k
+81.2k
+19.1k
+13.1k
+5,345
+6,239
+3,529
+5,380
+10.8k
+1,265
+4,773
+10.4k
+1,375
+2,605
+879
+298
+494
+365
+905
+530
+1,601
+215
+26
+708
+29
+109
+35
+268
+195
+15
+370k
+Sessions
+1.27M
+694k
+306k
+145k
+117k
+53.0k
+41.4k
+37.0k
+35.0k
+30.9k
+13.2k
+12.5k
+10.4k
+7,221
+5,164
+5,092
+4,074
+3,572
+2,704
+2,504
+2,120
+1,601
+1,073
+951
+708
+398
+379
+277
+268
+195
+150
+2.80M
+Scans
+0
+50
+100
+–
+–
+–
+–
+–
+–
+–
+–
+Age
+(years)
+0
+100
+–
+–
+–
+–
+–
+–
+–
+Female
+(%)
+0
+100
+Slices
+≥3 mm (%)
+0
+50
+100
+–
+–
+–
+–
+–
+–
+–
+Groups
+(% of sessions)
+0
+50
+100
+MRI sequences
+(% of labelled scans)
+Countries
+USA
+Turkey
+13 countries
+Canada, USA
+USA
+14 countries
+USA
+USA
+USA
+USA
+USA
+4 countries
+USA
+Canada
+Australia
+USA
+USA
+Canada, USA
+China
+Brazil
+UK
+USA
+China
+USA
+UK
+Italy
+USA
+USA
+USA
+China
+Italy
+44 countries
+Groups
+Sequences
+Controls
+Stroke
+Brain tumor
+Dementia
+Neurological
+Mental Disorders
+Prodromal
+Others
+T1w
+DWI
+T2w
+FLAIR
+SWI/GRE
+PET
+Perfusion
+Others
+Extended Data Fig. 3 Composition of FOMO3M by source dataset. Subjects, sessions, and scans are shown on a
+logarithmic scale (k, thousands; M, millions). Age shows the mean (dot) ± one standard deviation (line) over sessions, and
+female (%) is computed over subjects. Slices ≥3 mm gives the percentage of scans with a slice thickness of at least 3 mm. Groups
+show the share of sessions in each category reported by the source dataset. Sessions with several reported groups are assigned
+to a single category (brain tumor > stroke > dementia > neurological > psychiatric > prodromal > controls). Controls include
+participants without a reported neurological or psychiatric condition. MRI sequences show the share of scans with a sequence
+label, with SWI and GRE combined, and ASL, CBF, and M0 shown as perfusion. In both “Groups” and “MRI sequences”
+columns, categories below 5% of a dataset and source-specific labels are shown as Others (grey). A dash indicates that the
+information is not available for that dataset.
+24
+
+
+Extended Data Fig. 4 Downstream evaluation benchmark. BIG-FOMO was evaluated on 30 tasks built from 20 public
+datasets: 17 segmentation tasks (top) and 13 classification tasks (bottom). a, c, Segmentation (a) and classification (c) datasets,
+with the MRI sequences used, the segmented labels or the number of cases per class, and the number of subjects (log scale).
+b, d, Segmentation (b) and classification (d) tasks, grouped by clinical problem. Each task is tagged as in-distribution (ID),
+trained and tested on the same dataset, or out-of-distribution (OOD), trained on a source dataset and tested on a different
+target dataset or site (arrow), and, for segmentation, as trained on 20 cases (few-shot) or on the full training set (full). For
+OOD tasks, the number of subjects includes both source and target. Bar colours indicate the disease group. Class counts are
+per scan for datasets with several scans per subject (MCSA, UCSF-PDGM). Splits and preprocessing are described in Methods.
+T1c, post-contrast T1-weighted; BRAVO, 3D T1-weighted inversion-recovery gradient echo; CN, cognitively normal; MCI, mild
+cognitive impairment; AD, Alzheimer’s disease; CU, cognitively unimpaired; CI, cognitively impaired; SZ, schizophrenia; ASD,
+autism spectrum disorder; TD, typical development; MGMT+/-, methylated/unmethylated MGMT promoter; WMH, white
+matter hyperintensities.
+25
+
+
+MODEL
+Schizophrenia_1
+CogImpairment_1
+Autism_1
+Schizophrenia_2
+IDH_1
+CogImpairment_2
+IDH_2
+CogImpairment_3
+IDH_3
+MGMT_1
+Schizophrenia_3
+Schizophrenia_4
+CogImpairment_4
+ChronicStroke_3
+AcuteStroke_2
+WMH_4
+Glioma_1
+ChronicStroke_4
+WMH_5
+WMH_6
+Glioma_2
+Glioma_3
+ChronicStroke_1
+AcuteStroke_1
+BrainMets_1
+WMH_1
+ChronicStroke_2
+WMH_2
+WMH_3
+BrainMets_2
+CLASSIFICATION
+AUROC ↑
+SEGMENTATION
+Dice ↑
+FEW-SHOT SEGMENTATION
+Dice ↑
+ID
+OOD
+ID
+OOD
+ID
+OOD
+★  BIG-FOMO-H
+0.7311
+0.8283
+0.6010
+0.8390
+0.9153
+0.8095
+0.9255
+0.5844
+0.8455
+0.4924
+0.6304
+0.5751
+0.7458
+0.6242
+0.7408
+0.7992
+0.7539
+0.5783
+0.8084
+0.7401
+0.7835
+0.8930
+0.5697
+0.7252
+0.5997
+0.7833
+0.5041
+0.7821
+0.7404
+0.6133
+BIG-FOMO-g
+0.7223
+0.8309
+0.6079
+0.8358
+0.9313
+0.8121
+0.9384
+0.5695
+0.8502
+0.4960
+0.5405
+0.5619
+0.7524
+0.6303
+0.7414
+0.7959
+0.7535
+0.5839
+0.8042
+0.7213
+0.7854
+0.8887
+0.5504
+0.7322
+0.6083
+0.7816
+0.4856
+0.7807
+0.7286
+0.6159
+BIG-FOMO-L
+0.7177
+0.8346
+0.6020
+0.8375
+0.9225
+0.7956
+0.9089
+0.5770
+0.8643
+0.4934
+0.6669
+0.5461
+0.7393
+0.6257
+0.7361
+0.7994
+0.7492
+0.5703
+0.8106
+0.7444
+0.7756
+0.8916
+0.5696
+0.7084
+0.5985
+0.7808
+0.5043
+0.7895
+0.7426
+0.5923
+BIG-FOMO-B
+0.6804
+0.8289
+0.5859
+0.8259
+0.9093
+0.8064
+0.9153
+0.5983
+0.8672
+0.4940
+0.6743
+0.6142
+0.7246
+0.6134
+0.7191
+0.7971
+0.7441
+0.5445
+0.8070
+0.7302
+0.7418
+0.8871
+0.5161
+0.6815
+0.5720
+0.7788
+0.4302
+0.7743
+0.7227
+0.5666
+ResEnc-H
+0.6457
+0.6144
+0.5081
+0.6914
+0.5839
+0.5528
+0.7211
+0.5079
+0.5907
+0.5097
+0.4662
+0.4954
+0.5745
+0.5757
+0.7093
+0.7918
+0.7408
+0.4778
+0.8102
+0.7199
+0.8238
+0.8940
+0.4715
+0.6772
+0.6033
+0.7762
+0.3427
+0.7808
+0.6905
+0.5757
+ResEnc-L
+0.6932
+0.6394
+0.5185
+0.7071
+0.5629
+0.5150
+0.6785
+0.5014
+0.6124
+0.5124
+0.3892
+0.5519
+0.5224
+0.5753
+0.7304
+0.7931
+0.7484
+0.4757
+0.8130
+0.7208
+0.8228
+0.8891
+0.4682
+0.6607
+0.6045
+0.7724
+0.3515
+0.7843
+0.7124
+0.5800
+ResEnc-B
+0.6290
+0.6426
+0.5045
+0.7426
+0.6141
+0.5987
+0.7054
+0.4968
+0.6387
+0.5130
+0.4136
+0.5057
+0.5990
+0.5695
+0.7190
+0.7938
+0.7357
+0.4720
+0.8122
+0.7084
+0.8081
+0.8897
+0.4700
+0.6678
+0.5974
+0.7768
+0.3357
+0.7850
+0.7086
+0.5690
+OpenMind PRIMUS MAE
+0.6786
+0.7308
+0.5797
+0.7845
+0.8290
+0.7560
+0.8492
+0.5482
+0.6856
+0.4998
+0.6352
+0.5059
+0.5456
+0.5848
+0.6284
+0.7273
+0.6795
+0.5451
+0.7430
+0.6600
+0.7377
+0.8658
+0.4950
+0.6050
+0.5185
+0.7132
+0.4417
+0.7331
+0.6603
+0.5331
+OpenMind PRIMUS SimCLR
+0.6591
+0.7220
+0.5317
+0.7170
+0.6876
+0.7767
+0.7899
+0.5037
+0.7349
+0.5196
+0.4462
+0.4790
+0.6126
+0.5376
+0.5597
+0.6674
+0.6480
+0.4813
+0.6959
+0.5810
+0.6975
+0.8491
+0.4204
+0.5473
+0.4661
+0.6541
+0.3371
+0.6776
+0.5723
+0.4900
+OpenMind PRIMUS VoCo
+0.7061
+0.6995
+0.5352
+0.6416
+0.6966
+0.7392
+0.7776
+0.4980
+0.7221
+0.5231
+0.5405
+0.5058
+0.5627
+0.4883
+0.5419
+0.6450
+0.6326
+0.4508
+0.6748
+0.4901
+0.6703
+0.8424
+0.3699
+0.5177
+0.4338
+0.6337
+0.3047
+0.6603
+0.4610
+0.4563
+OpenMind PRIMUS VF
+0.5095
+0.6523
+0.5110
+0.7057
+0.5973
+0.5831
+0.7429
+0.4487
+0.5052
+0.4909
+0.5442
+0.5669
+0.6013
+0.5792
+0.5854
+0.6888
+0.6700
+0.5436
+0.7147
+0.6148
+0.7261
+0.8629
+0.4844
+0.5750
+0.5230
+0.6758
+0.3974
+0.7064
+0.6132
+0.5521
+OpenMind ResEnc MAE
+0.6254
+0.6814
+0.5534
+0.7107
+0.6476
+0.6876
+0.7794
+0.5279
+0.6127
+0.5067
+0.5097
+0.5467
+0.5926
+0.5728
+0.6906
+0.7881
+0.7266
+0.4901
+0.8066
+0.7136
+0.7901
+0.8740
+0.4671
+0.6458
+0.5965
+0.7760
+0.3428
+0.7856
+0.6871
+0.5323
+OpenMind ResEnc SimCLR
+0.6099
+0.6849
+0.5293
+0.7386
+0.6010
+0.6658
+0.7205
+0.4225
+0.5952
+0.5057
+0.4365
+0.4212
+0.5996
+0.5563
+0.6771
+0.7919
+0.7166
+0.4707
+0.8036
+0.7363
+0.7917
+0.8699
+0.4487
+0.6285
+0.5703
+0.7771
+0.3305
+0.7738
+0.7255
+0.5036
+OpenMind ResEnc VoCo
+0.6442
+0.6252
+0.5336
+0.6156
+0.6838
+0.6375
+0.7650
+0.4883
+0.6008
+0.5005
+0.5249
+0.4937
+0.5026
+0.5494
+0.7005
+0.7768
+0.7001
+0.4416
+0.8026
+0.6953
+0.7860
+0.8882
+0.4337
+0.6462
+0.5631
+0.7551
+0.3239
+0.7566
+0.6603
+0.4992
+OpenMind ResEnc VF
+0.6204
+0.6034
+0.4956
+0.6851
+0.6357
+0.4906
+0.7036
+0.5024
+0.5841
+0.4980
+0.5056
+0.5492
+0.4716
+0.5644
+0.7153
+0.7877
+0.7191
+0.4844
+0.8007
+0.6885
+0.7882
+0.8899
+0.4733
+0.6672
+0.5873
+0.7790
+0.3495
+0.7654
+0.6704
+0.5188
+nnFoundation ViT
+0.6876
+0.8088
+0.6181
+0.8583
+0.9103
+0.8029
+0.8938
+0.5768
+0.8001
+0.4867
+0.5429
+0.5111
+0.7239
+0.5880
+0.6423
+0.7385
+0.7019
+0.5341
+0.7570
+0.6856
+0.7569
+0.8708
+0.4651
+0.5897
+0.5367
+0.7143
+0.4093
+0.7342
+0.6764
+0.5220
+nnFoundation CNN
+0.6009
+0.6055
+0.5182
+0.5924
+0.5263
+0.4958
+0.5874
+0.5075
+0.5039
+0.5047
+0.5073
+0.5358
+0.5998
+0.5697
+0.6234
+0.7755
+0.7261
+0.4759
+0.8050
+0.6935
+0.7971
+0.8879
+0.4857
+0.6034
+0.6053
+0.7571
+0.3679
+0.7702
+0.6599
+0.5981
+NeuroVFM
+0.6992
+0.8047
+0.5978
+0.8458
+0.9023
+0.8075
+0.8975
+0.5573
+0.8239
+0.5022
+0.6687
+0.5404
+0.6958
+0.4131
+0.4448
+0.5664
+0.6016
+0.1879
+0.6203
+0.2404
+0.6576
+0.8029
+0.1645
+0.3000
+0.1834
+0.4903
+0.0303
+0.5019
+0.2295
+0.1721
+BrainIAC
+0.6340
+0.6768
+0.5352
+0.6319
+0.7570
+0.7625
+0.7260
+0.5177
+0.7695
+0.4979
+0.5956
+0.6114
+0.6410
+0.1323
+0.5199
+0.7180
+0.6207
+0.0568
+0.7119
+0.5689
+0.6397
+0.7657
+0.0996
+0.5915
+0.4859
+0.7042
+0.0423
+0.6542
+0.5750
+0.2850
+MARS
+0.6448
+0.6798
+0.5761
+0.7415
+0.6166
+0.6924
+0.7419
+0.5834
+0.6463
+0.5123
+0.5943
+0.4752
+0.6591
+0.5235
+0.7146
+0.7850
+0.7313
+0.3803
+0.7838
+0.6636
+0.7780
+0.8845
+0.4354
+0.6953
+0.5942
+0.7754
+0.2600
+0.7614
+0.6790
+0.4717
+BrainSegFounder
+0.6589
+0.6533
+0.5624
+0.6972
+0.5241
+0.6308
+0.7125
+0.5601
+0.6505
+0.5366
+0.5499
+0.5148
+0.6488
+0.4770
+0.6578
+0.7761
+0.7123
+0.3461
+0.7315
+0.6564
+0.7564
+0.8742
+0.3528
+0.6391
+0.5618
+0.7713
+0.1499
+0.7145
+0.6442
+0.3934
+nnU-Net
+—
+—
+—
+—
+—
+—
+—
+—
+—
+—
+—
+—
+—
+0.5629
+0.7514
+0.7916
+0.7774
+0.4951
+0.7763
+0.4619
+0.8352
+0.8986
+0.4416
+0.7221
+0.5541
+0.7585
+0.3051
+0.7310
+0.4331
+0.5084
+Extended Data Fig. 5 Task-level classification and segmentation performance. Performance of 22 model variants
+across 30 task evaluations: 13 classification, nine full-training segmentation and eight few-shot segmentation evaluations, including
+in-distribution (ID) and out-of-distribution (OOD) settings. Values are AUROC for classification and Dice for segmentation. Cell
+colours are scaled independently within each task column, from red (worst) through yellow to green (best). Bold and underlined
+values indicate the best and second-best distinct scores, respectively. Grey cells with dashes indicate unavailable results for the
+segmentation-only nnU-Net baseline.
+MODEL
+CLS
+7 tasks
+CLS
+6 tasks
+Seg.
+4 tasks
+Seg.
+5 tasks
+Few-shot
+seg.
+4 tasks
+Few-shot
+seg.
+4 tasks
+CLS
+combined
+13 tasks
+SEG
+combined
+17 tasks
+Overall
+30 tasks
+MEAN TASK RANK
+Rank ↓
+ID
+OOD
+ID
+OOD
+ID
+OOD
+All
+★  BIG-FOMO-H
+2.71
+5.83
+2.50
+4.60
+2.25
+2.75
+4.15
+3.12
+3.57
+BIG-FOMO-g
+2.00
+7.08
+2.50
+6.60
+1.75
+3.50
+4.35
+3.76
+4.02
+BIG-FOMO-L
+3.29
+6.50
+2.75
+4.80
+3.75
+1.75
+4.77
+3.35
+3.97
+BIG-FOMO-B
+5.00
+4.17
+4.75
+8.40
+6.50
+6.50
+4.62
+6.65
+5.77
+ResEnc-H
+16.71
+14.50
+8.25
+5.40
+7.00
+8.00
+15.69
+7.06
+10.80
+ResEnc-L
+15.71
+13.67
+6.25
+6.20
+8.75
+6.00
+14.77
+6.76
+10.23
+ResEnc-B
+15.57
+14.17
+8.00
+7.20
+8.00
+7.75
+14.92
+7.71
+10.83
+OpenMind PRIMUS MAE
+7.57
+11.33
+14.00
+13.80
+13.75
+10.62
+9.31
+13.09
+11.45
+OpenMind PRIMUS SimCLR
+9.71
+12.00
+18.75
+17.40
+19.50
+17.00
+10.77
+18.12
+14.93
+OpenMind PRIMUS VoCo
+10.21
+11.92
+20.00
+19.60
+20.50
+19.25
+11.00
+19.82
+16.00
+OpenMind PRIMUS VF
+16.29
+14.00
+15.50
+15.40
+15.50
+12.75
+15.23
+14.82
+15.00
+OpenMind ResEnc MAE
+11.86
+11.50
+10.50
+9.00
+10.25
+8.25
+11.69
+9.47
+10.43
+OpenMind ResEnc SimCLR
+14.14
+16.67
+12.00
+10.20
+11.50
+10.75
+15.31
+11.06
+12.90
+OpenMind ResEnc VoCo
+14.43
+16.33
+14.00
+11.40
+14.00
+14.62
+15.31
+13.38
+14.22
+OpenMind ResEnc VF
+18.57
+15.33
+11.00
+9.40
+7.75
+11.50
+17.08
+9.88
+13.00
+nnFoundation ViT
+4.14
+10.00
+12.75
+12.80
+15.75
+10.75
+6.85
+13.00
+10.33
+nnFoundation CNN
+19.86
+13.67
+13.50
+9.40
+9.50
+9.00
+17.00
+10.29
+13.20
+NeuroVFM
+4.57
+7.00
+21.75
+21.40
+21.75
+22.00
+5.69
+21.71
+14.77
+BrainIAC
+12.64
+8.33
+20.50
+20.80
+19.00
+20.25
+10.65
+20.18
+16.05
+MARS
+11.43
+9.17
+12.00
+14.00
+10.00
+14.75
+10.38
+12.76
+11.73
+BrainSegFounder
+14.57
+7.83
+15.50
+16.20
+14.75
+18.25
+11.46
+16.18
+14.13
+nnU-Net
+—
+—
+6.25
+9.00
+11.50
+17.00
+—
+10.82
+10.82
+17/30 tasks
+Extended Data Fig. 6 Mean task ranks across benchmark categories. Models are ranked separately within each task
+using available scores, with rank 1 indicating the best performance and exact ties receiving average ranks. Category columns
+report mean task ranks; Overall averages individual task ranks with equal weight per available task. Missing results are excluded,
+and partial coverage is indicated as n/N tasks. nnU-Net’s overall rank includes only segmentation evaluations and is not directly
+comparable. Cell colours are scaled independently within each column, from green (lowest rank) through yellow to red (highest
+rank). Bold and underlined values indicate the best and second-best distinct mean ranks, respectively.
+26
+
+
+BIG-FOMO ViT
+Image features
+SegDec
+Final
+tokens
+Deep
+Middle
+Early
+Patch
+embed
+Input MRI
+Conv stem
+64 ch
+Conv stem
+32 ch
+Conv stem
+16 ch
+Project +
+reshape
+×2
+C
+Conv block
+1/4 scale
+256 ch
+Reshape
+↑2
+×2
+C
+Conv block
+1/2 scale
+128 ch
+Reshape
+↑4
+×2
+C
+Conv block
+Full scale
+64 ch
+Reshape
+↑8
+1³
+conv
+Segmentation
+Extended Data Fig. 7 SegDec segmentation decoder architecture for BIG-FOMO. Final transformer tokens are
+projected and reshaped to initialize a convolutional decoder. At each decoding stage, the upsampled decoder representation is
+concatenated with both an independently upsampled intermediate transformer feature and a scale-matched convolutional feature
+derived from the input MRI. This three-way fusion incorporates image-level features throughout decoding. Convolution blocks
+comprise a 3 × 3 × 3 convolution, instance normalization and LeakyReLU. A final 1 × 1 × 1 convolution produces full-resolution
+segmentation logits. C denotes channel concatenation, ↑indicates the total skip-upsampling factor, and ×2 denotes stride-2
+transposed convolution.
+27
+
+
+Consortia
+Part of the FOMO3M pretraining corpus and of the evaluation datasets was obtained from the following
+studies. The wording below follows the data use requirements of each study.
+The Health and Aging Brain Study (HABS-HD) Study Team.
+MPIs: Sid E O’Bryant, Kristine
+Yaffe, Arthur Toga, Robert Rissman, & Leigh Johnson; and the HABS-HD Investigators: Meredith Braskie,
+Kevin King, James R Hall, Melissa Petersen, Raymond Palmer, Robert Barber, Yonggang Shi, Fan Zhang,
+Rajesh Nandy, Roderick McColl, David Mason, Bradley Christian, Nicole Phillips, Stephanie Large, Joe
+Lee, Badri Vardarajan, Monica Rivera Mindt, Amrita Cheema, Lisa Barnes, Mark Mapstone, Annie Cohen,
+Amy Kind, Ozioma Okonkwo, Raul Vintimilla, Zhengyang Zhou, Michael Donohue, Rema Raman, Matthew
+Borzage, Michelle Mielke, Beau Ances, Ganesh Babulal, Jorge Llibre-Guerra, Carl Hill and Rocky Vig.
+The Alzheimer’s Disease Neuroimaging Initiative (ADNI). Data used in preparation of this article
+were obtained from the Alzheimer’s Disease Neuroimaging Initiative (ADNI) database (adni.loni.usc.edu).
+As such, the investigators within the ADNI contributed to the design and implementation of ADNI
+and/or provided data but did not participate in analysis or writing of this report. A complete list-
+ing of ADNI investigators can be found at: http://adni.loni.usc.edu/wp-content/uploads/how to apply/
+ADNI Acknowledgement List.pdf
+The Australian Imaging Biomarkers and Lifestyle flagship study of ageing (AIBL). Data used
+in the preparation of this article was obtained from the Australian Imaging Biomarkers and Lifestyle flag-
+ship study of ageing (AIBL) funded by the Commonwealth Scientific and Industrial Research Organisation
+(CSIRO) which was made available at the ADNI database (www.loni.usc.edu/ADNI). The AIBL researchers
+contributed data but did not participate in analysis or writing of this report. AIBL researchers are listed at
+data.aibl.org.au/adni/.
+The U.S. POINTER Neuroimaging Ancillary Study and the U.S. POINTER Study (U.S.
+POINTER). Some data used in preparation of this article were obtained from the U.S. study to PrOtect
+brain health through lifestyle INTErvention to Reduce risk (U.S. POINTER) database.
+The 4-Repeat Tauopathy Neuroimaging Initiative (4RTNI). Data used in preparation of this article
+were obtained from the 4-Repeat Tauopathy Neuroimaging Initiative (4RTNI) database (http://4rtni-ftldni.
+ini.usc.edu). The investigators at 4RTNI contributed to the design and implementation of 4RTNI and/or
+provided data, but did not participate in analysis or writing of this report.
+The Frontotemporal Lobar Degeneration Neuroimaging Initiative (FTLDNI).
+Data used in
+preparation of this article were obtained from the Frontotemporal Lobar Degeneration Neuroimaging Initia-
+tive (FTLDNI) database. The investigators at NIFD/FTLDNI contributed to the design and implementation
+of FTLDNI and/or provided data, but did not participate in analysis or writing of this report (unless oth-
+erwise listed). The FTLDNI investigators included the following individuals: Howard Rosen (University of
+California, San Francisco; PI); Bradford C. Dickerson (Harvard Medical School and Massachusetts General
+Hospital); Kimiko Domoto-Reilly (University of Washington School of Medicine); David Knopman (Mayo
+Clinic, Rochester); Bradley F. Boeve (Mayo Clinic, Rochester); Adam L. Boxer, John Kornak, Bruce L. Miller,
+William W. Seeley, Maria-Luisa Gorno-Tempini, Scott McGinnis and Maria Luisa Mandelli (University of
+California, San Francisco).
+The Mayo Clinic Study of Aging (MCSA).
+Data used in preparation of this article were
+shared by the Mayo Clinic Study of Aging (MCSA) (https://www.mayo.edu/research/centers-programs/
+alzheimers-disease-research-center/research-activities/mayo-clinic-study-aging/overview). The investigators
+and staff of the MCSA contributed to producing the shared data, but they did not participate in this study’s
+design, its analyses, or the writing of this publication. The MCSA ensures only the scientific integrity of the
+data that it shared, but they did not review this publication and not responsible for its content.
+The neuGRID Investigators. Data used in preparation of this article were obtained from the neuGRID
+platform (https://neugrid2.eu). As such, the neuGRID researchers contributed to the design and implemen-
+tation of the data and/or provided data but did not participate in analysis or writing of this work. The
+complete listing of neuGRID researchers for acknowledgment is provided hereinafter: Damiano Archetti1,
+Silvia De Francesco1, Claudio Crema1, Cesare M. Baronio1, Alberto Boccali1, Alberto Redolfi1 (PI). (1)
+Neuroinformatics lab, IRCCS Centro San Giovanni di Dio Fatebenefratelli, Brescia, Italy.
+28
+
+
+Dataset Acknowledgments
+FOMO300K. BraTS-GEN: Data used in this publication were obtained as part of the Challenge project
+through Synapse ID (syn53708249). Beijing Enhanced: Financial support for the data used in this project
+was provided by a grant from the National Natural Science Foundation of China: 30770594 and a grant from
+the National High Technology Program of China (863): 2008AA02Z405. OASIS1: Data were provided in
+part by OASIS-1: Cross-Sectional: Principal Investigators: D. Marcus, R, Buckner, J, Csernansky J. Morris;
+P50 AG05681, P01 AG03991, P01 AG026276, R01 AG021910, P20 MH071616, U24 RR021382. OASIS2:
+Data were provided in part by OASIS-2: Longitudinal: Principal Investigators: D. Marcus, R, Buckner, J.
+Csernansky, J. Morris; P50 AG05681, P01 AG03991, P01 AG026276, R01 AG021910, P20 MH071616, U24
+RR021382. HCP Wu Minn Test Retest: Data were provided in part by the Human Connectome Project, WU-
+Minn Consortium (Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded
+by the 16 NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and
+by the McDonnell Center for Systems Neuroscience at Washington University. HCP Wu Minn: Data were
+provided in part by the Human Connectome Project, WU-Minn Consortium (Principal Investigators: David
+Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16 NIH Institutes and Centers that support
+the NIH Blueprint for Neuroscience Research; and by the McDonnell Center for Systems Neuroscience at
+Washington University. GSP: Data were provided in part by the Brain Genomics Superstruct Project of
+Harvard University and the Massachusetts General Hospital, (Principal Investigators: Randy Buckner, Joshua
+Roffman, and Jordan Smoller), with support from the Center for Brain Science Neuroinformatics Research
+Group, the Athinoula A. Martinos Center for Biomedical Imaging, and the Center for Human Genetic
+Research. 20 individual investigators at Harvard and MGH generously contributed data to the overall project.
+OASIS-3.
+Data were provided in part by OASIS-3: Longitudinal Multimodal Neuroimaging: Principal
+Investigators: T. Benzinger, D. Marcus, J. Morris; NIH P30 AG066444, P50 AG00561, P30 NS09857781, P01
+AG026276, P01 AG003991, R01 AG043434, UL1 TR000448, R01 EB009352, P30 AG066444, AW00006993.
+AV-45 doses were provided by Avid Radiopharmaceuticals, a wholly owned subsidiary of Eli Lilly. AV-1451
+doses were provided by Avid Radiopharmaceuticals, a wholly owned subsidiary of Eli Lilly.
+A4/LEARN. The A4 Study is a secondary prevention trial in preclinical Alzheimer’s disease, aiming to
+slow cognitive decline associated with brain amyloid accumulation in clinically normal older individuals. The
+A4 Study is funded by a public-private-philanthropic partnership, including funding from the National Insti-
+tutes of Health-National Institute on Aging, Eli Lilly and Company, Alzheimer’s Association, Accelerating
+Medicines Partnership, GHR Foundation, an anonymous foundation and additional private donors, with in-
+kind support from Avid and Cogstate. The companion observational Longitudinal Evaluation of Amyloid
+Risk and Neurodegeneration (LEARN) Study is funded by the Alzheimer’s Association and GHR Founda-
+tion. The A4 and LEARN Studies are led by Dr. Reisa Sperling at Brigham and Women’s Hospital, Harvard
+Medical School and Dr. Paul Aisen at the Alzheimer’s Therapeutic Research Institute (ATRI), University of
+Southern California. The A4 and LEARN Studies are coordinated by ATRI at the University of Southern
+California, and the data are made available through the Laboratory for Neuro Imaging at the University
+of Southern California. The participants screening for the A4 Study provided permission to share their de-
+identified data in order to advance the quest to find a successful treatment for Alzheimer’s disease. We would
+like to acknowledge the dedication of all the participants, the site personnel, and all of the partnership team
+members who continue to make the A4 and LEARN Studies possible. The complete A4 Study Team list is
+available on: www.actcinfo.org/a4-study-team-lists.
+HABS-HD.
+Research reported on this publication was supported by the National Institute on Aging
+of the National Institutes of Health under Award Numbers R01AG054073, R01AG058533, R01AG070862,
+P41EB015922 and U19AG078109. The content is solely the responsibility of the authors and does not
+necessarily represent the official views of the National Institutes of Health.
+ADNI. Data collection and sharing for the Alzheimer’s Disease Neuroimaging Initiative (ADNI) is funded
+by the National Institute on Aging (National Institutes of Health Grant U19AG024904). The grantee organi-
+zation is the Northern California Institute for Research and Education. In the past, ADNI has also received
+funding from the National Institute of Biomedical Imaging and Bioengineering, the Canadian Institutes
+of Health Research, and private sector contributions through the Foundation for the National Institutes
+of Health (FNIH) including generous contributions from the following: AbbVie, Alzheimer’s Association;
+Alzheimer’s Drug Discovery Foundation; Araclon Biotech; BioClinica, Inc.; Biogen; Bristol-Myers Squibb
+Company; CereSpir, Inc.; Cogstate; Eisai Inc.; Elan Pharmaceuticals, Inc.; Eli Lilly and Company; EuroIm-
+mun; F. Hoffmann-La Roche Ltd and its affiliated company Genentech, Inc.; Fujirebio; GE Healthcare; IXICO
+29
+
+
+Ltd.; Janssen Alzheimer Immunotherapy Research & Development, LLC.; Johnson & Johnson Pharmaceuti-
+cal Research & Development LLC.; Lumosity; Lundbeck; Merck & Co., Inc.; Meso Scale Diagnostics, LLC.;
+NeuroRx Research; Neurotrack Technologies; Novartis Pharmaceuticals Corporation; Pfizer Inc.; Piramal
+Imaging; Servier; Takeda Pharmaceutical Company; and Transition Therapeutics.
+IDEAS. Imaging Dementia - Evidence for Amyloid Scanning (IDEAS) study (NCT# 02420756) evaluated
+the clinical utility of amyloid PET in Medicare beneficiaries with MCI or dementia meeting Appropriate
+Use Criteria for amyloid PET. The IDEAS study was funded by the Alzheimer’s Association, the American
+College of Radiology, Avid Radiopharmaceuticals Inc (a wholly owned subsidiary of Eli Lilly and Com-
+pany), General Electric Healthcare, and Life Molecular Imaging (formerly Piramal Imaging). The Centers
+for Medicare & Medicaid Services provided coverage for amyloid PET scans under coverage with evidence
+development.
+FTLDNI (NIFD). Data collection and sharing for this project was funded by the Frontotemporal Lobar
+Degeneration Neuroimaging Initiative (National Institutes of Health Grant R01 AG032306). The study is
+coordinated through the University of California, San Francisco, Memory and Aging Center. FTLDNI data
+are disseminated by the Laboratory for Neuro Imaging at the University of Southern California.
+CHCP. Data were provided in part by the Chinese Human Connectome Project (CHCP, PI: Jia-Hong Gao)
+funded by the Beijing Municipal Science & Technology Commission, Chinese Institute for Brain Research
+(Beijing), National Natural Science Foundation of China, and the Ministry of Science and Technology of
+China.
+ICBM.
+Data collection and sharing for this project was provided by the International Consortium for
+Brain Mapping (ICBM; Principal Investigator: John Mazziotta, MD, PhD). ICBM funding was provided
+by the National Institute of Biomedical Imaging and BioEngineering. ICBM data are disseminated by the
+Laboratory of Neuro Imaging at the University of Southern California. Data used in the preparation of this
+work were obtained from the International Consortium for Brain Mapping (ICBM) database (www.loni.usc.
+edu/ICBM). The ICBM project (Principal Investigator John Mazziotta, M.D., University of California, Los
+Angeles) is supported by the National Institute of Biomedical Imaging and BioEngineering. ICBM is the
+result of efforts of co-investigators from UCLA, Montreal Neurologic Institute, University of Texas at San
+Antonio, and the Institute of Medicine, Juelich/Heinrich Heine University - Germany.
+ADNI-DOD.
+Data collection and sharing for this project was funded by the Alzheimer’s Disease
+Neuroimaging Initiative (ADNI) (National Institutes of Health Grant U01 AG024904) and DOD ADNI
+(Department of Defense award number W81XWH-12-2-0012). ADNI is funded by the National Institute
+on Aging, the National Institute of Biomedical Imaging and Bioengineering, and through generous contri-
+butions from the following: Alzheimer’s Association; Alzheimer’s Drug Discovery Foundation; BioClinica,
+Inc.; Biogen Idec Inc.; Bristol-Myers Squibb Company; Eisai Inc.; Elan Pharmaceuticals, Inc.; Eli Lilly and
+Company; F. Hoffmann-La Roche Ltd and its affiliated company Genentech, Inc.; GE Healthcare; Inno-
+genetics, N.V.; IXICO Ltd.; Janssen Alzheimer Immunotherapy Research & Development, LLC.; Johnson
+& Johnson Pharmaceutical Research & Development LLC.; Medpace, Inc.; Merck & Co., Inc.; Meso Scale
+Diagnostics, LLC.; NeuroRx Research; Novartis Pharmaceuticals Corporation; Pfizer Inc.; Piramal Imaging;
+Servier; Synarc Inc.; and Takeda Pharmaceutical Company. The Canadian Institutes of Health Research is
+providing funds to support ADNI clinical sites in Canada. Private sector contributions are facilitated by the
+Foundation for the National Institutes of Health (www.fnih.org). The grantee organization is the Northern
+California Institute for Research and Education, and the study is coordinated by the Alzheimer’s Disease
+Cooperative Study at the University of California, San Diego. ADNI data are disseminated by the Labora-
+tory for Neuro Imaging at the University of Southern California. This research was also supported by NIH
+grants P30 AG010129 and K01 AG030514.
+PPMI. Data used in the preparation of this article was obtained on 2025-04-25 from the Parkinson’s Pro-
+gression Markers Initiative (PPMI) database (www.ppmi-info.org/access-data-specimens/download-data),
+RRID:SCR 006431. For up-to-date information on the study, visit www.ppmi-info.org. PPMI – a public-
+private partnership – is funded by the Michael J. Fox Foundation for Parkinson’s Research, and funding
+partners; including AbbVie, Alamar Biosciences, Aligning Science Across Parkinson’s (ASAP), Arrowhead
+Pharma, Arvinas, AskBio, BIAL, BioArctic, Biohaven, BlueRock Therapeutics, Bristol Myers Squibb, Cal-
+ico Labs, Capsida Biotherapeutics, Critical Path Institute, DaCapo Brainscience, Denali, Edmond J. Safra
+Foundation, Eli Lilly, Gain Therapeutics, GE Healthcare, Genentech, GSK, Insitro, Johnson & Johnson Inno-
+vative Medicine, Lundbeck, Merck, Neumora, Neuron23, Novartis, Olink, Regeneron, Roche, Sanofi, Tenvie,
+UCB, Vanqua Bio, Voyager Therapeutics, The Weston Family Foundation.
+30
+
+
+4RTNI. Data collection and sharing for this project was funded by the 4-Repeat Tauopathy Neuroimaging
+Initiative (4RTNI) (National Institutes of Health Grant R01 AG038791) and through generous contributions
+from the Tau Research Consortium. The study is coordinated through the University of California, San
+Francisco, Memory and Aging Center. 4RTNI data are disseminated by the Laboratory for Neuro Imaging
+at the University of Southern California.
+AIBL. Data used in the preparation of this article was obtained from the Australian Imaging Biomarkers
+and Lifestyle flagship study of ageing (AIBL). See data.aibl.org.au/adni/ for further details.
+MIRIAD.
+Data used in the preparation of this article were obtained from the MIRIAD database. The
+MIRIAD investigators did not participate in analysis or writing of this report. The MIRIAD dataset is made
+available through the support of the UK Alzheimer’s Society (Grant RF116). The original data collection
+was funded through an unrestricted educational grant from GlaxoSmithKline (Grant 6GKC).
+PREVENT-AD.
+Data used in preparation of this article were obtained from the Pre-symptomatic
+Evaluation of Novel or Experimental Treatments for Alzheimer’s Disease (PREVENT-AD) program [87].
+NSPN-U-Change. Data collection and sharing for this project was provided by the NeuroScience in Psy-
+chiatry Network funded through a strategic award from the Wellcome Trust to the University of Cambridge
+and University College London (095844/Z/11/Z). Additional support was provided by the National Institute
+for Health (NIHR) Applied Research Collaboration East of England and the NIHR Cambridge Biomedical
+Research Centre.
+HCP (MGH). Data collection and sharing for this project was provided by the Human Connectome Project
+(HCP; Principal Investigators: Bruce Rosen, M.D., Ph.D., Arthur W. Toga, Ph.D., Van J. Weeden, MD).
+HCP funding was provided by the National Institute of Dental and Craniofacial Research (NIDCR), the
+National Institute of Mental Health (NIMH), and the National Institute of Neurological Disorders and Stroke
+(NINDS). HCP data are disseminated by the Laboratory of Neuro Imaging at the University of Southern
+California.
+NACC. The NACC database is funded by NIA/NIH Grant U24 AG072122. NACC data are contributed
+by the NIA-funded ADRCs: P30 AG062429 (PI James Brewer, MD, PhD), P30 AG066468 (PI Oscar Lopez,
+MD), P30 AG062421 (PI Teresa Gomez-Isla, MD), P30 AG066509 (PI Thomas Grabowski, MD), P30
+AG066514 (PI Mary Sano, PhD), P30 AG066530 (PI Helena Chui, MD, Arthur Toga, PhD), P30 AG066507
+(PI Marilyn Albert, PhD), P30 AG066444 (PI David Holtzman, MD), P30 AG066518 (PIs Lisa Silbert, MD,
+Kevin Duff, PhD), P30 AG066512 (PI Thomas Wisniewski, MD), P30 AG066462 (PI Scott Small, MD),
+P30 AG072979 (PI David Wolk, MD), P30 AG072972 (PIs Charles DeCarli, MD, Rachel Whitmer, PhD),
+P30 AG072976 (PI Andrew Saykin, PsyD), P30 AG072975 (PI Julie Schneider, MD, MS), P30 AG072978
+(PI Ann McKee, MD), P30 AG072977 (PI Robert Vassar, PhD), P30 AG066519 (PI Joshua Grill, PhD),
+P30 AG062677 (PIs Brad Boeve, MD, Ronald Petersen, MD, PhD), P30 AG079280 (PI Jessica Langbaum,
+PhD), P30 AG062422 (PI Gil Rabinovici, MD), P30 AG066511 (PI Allan Levey, MD, PhD), P30 AG072946
+(PI Linda Van Eldik, PhD), P30 AG062715 (PI Sanjay Asthana, MD, FRCP), P30 AG072973 (PI Russell
+Swerdlow, MD), P30 AG066506 (PIs Glenn Smith, PhD, ABPP, David Lowenstein, PhD, Ranjan Duara,
+MD), P30 AG066508 (PIs Stephen Strittmatter, MD, PhD, Christopher Van Dyck, MD), P30 AG066515
+(PI Victor Henderson, MD, MS), P30 AG072947 (PI Suzanne Craft, PhD), P30 AG072931 (PI Henry Paul-
+son, MD, PhD), P30 AG066546 (PIs Sudha Seshadri, MD, Gladys Maestre, MD, PhD), P30 AG086401 (PI
+Erik Roberson, MD, PhD), P30 AG086404 (PI Gary Rosenberg, MD), P30 AG086403 (PI Angela Jefferson,
+PhD), P30 AG072958 (PIs Heather Whitson, MD, Gwenn Garden, MD, PhD), P30 AG072959 (PI Jagan
+Pillai, MD, PhD), P30 AG092752 (Ihab Hajjar, MD, MS).
+SCAN. The NACC database is funded by NIA/NIH Grant U24 AG072122. SCAN is a multi-institutional
+project that was funded as a U24 grant (AG067418) by the National Institute on Aging in May 2020.
+Data collected by SCAN and shared by NACC are contributed by the NIA-funded ADRCs as follows:
+Arizona Alzheimer’s Center - P30 AG072980 (PI: Eric Reiman, MD); R01 AG069453 (PI: Eric Reiman
+(contact), MD); P30 AG019610 (PI: Eric Reiman, MD); and the State of Arizona which provided additional
+funding supporting our center; Boston University - P30 AG013846 (PI Neil Kowall MD); Cleveland ADRC
+- P30 AG062428 (James Leverenz, MD); Cleveland Clinic, Las Vegas – P20AG068053; Columbia - P50
+AG008702 (PI Scott Small MD); Duke/UNC ADRC – P30 AG072958; Emory University - P30AG066511 (PI
+Levey Allan, MD, PhD); Indiana University - R01 AG19771 (PI Andrew Saykin, PsyD); P30 AG10133 (PI
+Andrew Saykin, PsyD); P30 AG072976 (PI Andrew Saykin, PsyD); R01 AG061788 (PI Shannon Risacher,
+PhD); R01 AG053993 (PI Yu-Chien Wu, MD, PhD); U01 AG057195 (PI Liana Apostolova, MD); U19
+AG063911 (PI Bradley Boeve, MD); and the Indiana University Department of Radiology and Imaging
+31
+
+
+Sciences; Johns Hopkins - P30 AG066507 (PI Marilyn Albert, Phd.); Mayo Clinic - P50 AG016574 (PI
+Ronald Petersen MD PhD); Mount Sinai - P30 AG066514 (PI Mary Sano, PhD); R01 AG054110 (PI Trey
+Hedden, PhD); R01 AG053509 (PI Trey Hedden, PhD); New York University - P30AG066512-01S2 (PI
+Thomas Wisniewski, MD); R01AG056031 (PI Ricardo Osorio, MD); R01AG056531 (PIs Ricardo Osorio,
+MD; Girardin Jean-Louis, PhD); Northwestern University - P30 AG013854 (PI Robert Vassar PhD); R01
+AG045571 (PI Emily Rogalski, PhD); R56 AG045571, (PI Emily Rogalski, PhD); R01 AG067781, (PI Emily
+Rogalski, PhD); U19 AG073153, (PI Emily Rogalski, PhD); R01 DC008552, (M.-Marsel Mesulam, MD);
+R01 AG077444, (PIs M.-Marsel Mesulam, MD, Emily Rogalski, PhD); R01 NS075075 (PI Emily Rogalski,
+PhD); R01 AG056258 (PI Emily Rogalski, PhD); Oregon Health and Science University - P30 AG066518
+(PIs Lisa Silbert, MD, Kevin Duff, PhD); R56 AG074321 (PI Jeffrey Kaye, MD); Rush University - P30
+AG010161 (PI David Bennett MD); Stanford – P30AG066515; P50 AG047366 (PI Victor Henderson MD
+MS); University of Alabama, Birmingham – P20; University of California, Davis - P30 AG10129 (PI Charles
+DeCarli, MD); P30 AG072972 (PI Charles DeCarli, MD); University of California, Irvine - P50 AG016573
+(PI Frank LaFerla PhD); University of California, San Diego - P30AG062429 (PI James Brewer, MD, PhD);
+University of California, San Francisco - P30 AG062422 (Rabinovici, Gil D., MD); University of Kansas -
+P30 AG035982 (Russell Swerdlow, MD); University of Kentucky - P30 AG028283-15S1 (PIs Linda Van Eldik,
+PhD and Brian Gold, PhD); University of Michigan ADRC - P30AG053760 (PI Henry Paulson, MD, PhD)
+P30AG072931 (PI Henry Paulson, MD, PhD) Cure Alzheimer’s Fund 200775 - (PI Henry Paulson, MD, PhD)
+U19 NS120384 (PI Charles DeCarli, MD, University of Michigan Site PI Henry Paulson, MD, PhD) R01
+AG068338 (MPI Bruno Giordani, PhD, Carol Persad, PhD, Yi Murphey, PhD) S10OD026738-01 (PI Douglas
+Noll, PhD) R01 AG058724 (PI Benjamin Hampstead, PhD) R35 AG072262 (PI Benjamin Hampstead, PhD)
+W81XWH2110743 (PI Benjamin Hampstead, PhD) R01 AG073235 (PI Nancy Chiaravalloti, University of
+Michigan Site PI Benjamin Hampstead, PhD) 1I01RX001534 (PI Benjamin Hampstead, PhD) IRX001381 (PI
+Benjamin Hampstead, PhD); University of New Mexico - P20 AG068077 (Gary Rosenberg, MD); University
+of Pennsylvania - State of PA project 2019NF4100087335 (PI David Wolk, MD); Rooney Family Research
+Fund (PI David Wolk, MD); R01 AG055005 (PI David Wolk, MD); University of Pittsburgh - P50 AG005133
+(PI Oscar Lopez MD); University of Southern California - P50 AG005142 (PI Helena Chui MD); University
+of Washington - P50 AG005136 (PI Thomas Grabowski MD); University of Wisconsin - P50 AG033514
+(PI Sanjay Asthana MD FRCP); Vanderbilt University – P20 AG068082; Wake Forest - P30AG072947
+(PI Suzanne Craft, PhD); Washington University, St. Louis - P01 AG03991 (PI John Morris MD); P01
+AG026276 (PI John Morris MD); P20 MH071616 (PI Dan Marcus); P30 AG066444 (PI John Morris MD);
+P30 NS098577 (PI Dan Marcus); R01 AG021910 (PI Randy Buckner); R01 AG043434 (PI Catherine Roe);
+R01 EB009352 (PI Dan Marcus); UL1 TR000448 (PI Brad Evanoff); U24 RR021382 (PI Bruce Rosen); Avid
+Radiopharmaceuticals / Eli Lilly; Yale - P50 AG047270 (PI Stephen Strittmatter MD PhD); R01AG052560
+(MPI: Christopher van Dyck, MD; Richard Carson, PhD); R01AG062276 (PI: Christopher van Dyck, MD);
+1Florida - P30AG066506-03 (PI Glenn Smith, PhD); P50 AG047266 (PI Todd Golde MD PhD)
+Healthy MR Database. The MR brain images from healthy volunteers used in this paper were collected
+and made available by the CASILab at The University of North Carolina at Chapel Hill and were distributed
+by the MIDAS Data Server at Kitware, Inc.
+U.S. POINTER.
+Data collection and sharing for this project was funded by the U.S. POINTER Neu-
+roimaging Ancillary Study (National Institutes of Health Award Number R01AG062689). The grantee
+organization is The Regents of the University of California, and the study is coordinated by Wake Forest
+University Health Sciences U.S. POINTER Coordinating Center. POINTER Imaging data are disseminated
+by the Laboratory of Neuro Imaging at the University of Southern California. The U.S. POINTER study is
+funded by the Alzheimer’s Association (AA-19-611541).
+MCSA. Data used in preparation of this article were shared by the Mayo Clinic Study of Aging (MCSA).
+The MCSA is funded by the following sources: NIH U01 AG006786, R01 AG034676, R37 AG011378, R01
+AG041851, R01 NS097495, R01 AG056366, R01 AG068206, P30 AG062677, GHR Foundation, Elsie and
+Marvin Dekelboum Family Foundation, Liston Award, Schuler Foundation, Alexander Foundation, Mayo
+Foundation for Medical Education and Research.
+OASIS-4. Data were provided in part by OASIS-4: Clinical Cohort: Principal Investigators: T. Benzinger,
+L. Koenig, P. LaMontagne.
+VITA, WMH-AD, I-ADNI, EDSD. Data collection, sharing and pipelines development for this project
+was partially supported by the Italian Ministry of Health, under the IRCCS Research Program - Ricerca
+Corrente 2022-2023-2024-2025, Linea n. 2 “Piattaforme elettroniche per analisi di immagini cerebrali”.
+32

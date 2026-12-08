@@ -1,0 +1,1236 @@
+Neural Parametric Connectome: An Anatomically Grounded
+Auto-Decoder for Diffusion MRI Signal
+James Yu, Alexander Asturias, and Bhavya R. Shah
+Department of Radiology, University of Texas Southwestern Medical Center
+https://jyprojs.github.io/npc/
+Abstract
+Multi-shell diffusion magnetic resonance imaging (MRI) provides information about tissue microstruc-
+ture and white-matter connections, however, dense angular sampling requires multiple acquisitions and
+sampling methods and parameters may differ between institutions. Conventional spherical harmonic in-
+terpolation estimates the signal between measured gradient directions with fixed, predefined basis func-
+tions: it constrains what can be represented, degrades when sampling is sparse and noisy, and lacks
+the prior that learning across many subjects can provide. We introduce Neural Parametric Connectome
+(NPC), an auto-decoder trained on 1,015 Human Connectome Project (HCP) subjects to estimate diffu-
+sion MRI signal at any position, b-value and gradient direction. Each subject is represented by a 4,096-
+dimensional latent code and multi-resolution feature tables, fitted by optimization against the shared
+decoder, which can then be generalized to unseen gradient directions and test subjects. Our estimated
+b0-normalized diffusion signal reaches a mean squared error of 0.0064 on held-out gradient directions
+and 0.0067 on held-out subjects, with an angular correlation coefficient of 0.84 with the measured signal
+in white matter. When passed through a standard tractography pipeline, the model segments the corti-
+cospinal tract and medial lemniscus with a Dice overlap of 0.67 ± 0.04 and 0.66 ± 0.03 respectively
+with bundle fractional anisotropy within 3% of the reference scan, exceeding conventional methods.
+1
+Introduction
+Diffusion MRI samples a six-dimensional function: a signal S(r,b,g) over position r, diffusion weighting
+b and gradient direction g ∈S2 [1]. Tractography reconstructs white matter pathways based on this MRI
+data and is often utilized in the human brain [2] to identify fiber bundles for either targeting or avoidance.
+In surgery, the aim is to leave crucial white matter tracts intact, where randomized trial of 238 patients with
+gliomas involving the pyramidal tract, postoperative motor deterioration occurred in 15.3% of those operated
+on with DTI-based neuronavigation versus 32.8% with routine neuronavigation [3]. In neuromodulation,
+patient-specific tractography can help to determine where to treat and has been shown to improve targeting
+while limiting adverse effects [4–9] and for deep brain stimulation in treatment-resistant depression [10].
+Yet, the anatomy involved is also shared. Fiber bundles share a similar course in the most patients and Horn
+et. al [11] has shown that normative connectomes can partially explain variance in subthalamic stimulation
+outcomes across cohorts based on general similarities in white matter organization. Clinically relevant white
+matter anatomy is therefore partly common to all brains and partly specific to the individual.
+The margin an interventionalist sees depends on the quality of the reconstruction, with tensor and con-
+strained spherical deconvolution tractography indicating very different apparent safe margins of resection in
+patients undergoing presurgical imaging [12]. However, diffusion MRI signal is collected and discretized
+1
+arXiv:2612.06669v1  [eess.IV]  4 Dec 2026
+
+
+with differing acquisition parameters or sampling methods across institutions as well as suffer from long ac-
+quisitions times and incomplete scans, all of which can fragment downstream analysis and make widespread
+adoption challenging. Implicit neural representations can model this function continuously and recently
+been explored in modeling diffusion information, however, existing work fits one network per scan with
+nothing shared between subjects [13–16].
+Currently, analyses that do combine subjects conventionally establish anatomical correspondence first. Each
+brain is deformable registered to a template such as MNI152 [17] before comparing derived maps. In that
+approach, correspondence is therefore a preprocessing decision fixed before models see any data, and the
+diffusion signal must be resampled and reoriented to follow the warp. We take a different route based on
+the inspiration of DeepSDF [18], in which shared anatomy can serve as a learned prior. We train an auto-
+decoder [18, 19], which jointly optimizes a mean squared error loss with per-subject latents on 1,015 HCP
+subjects that are only rigidly aligned to the anterior–posterior commissure axes, as delivered by the HCP
+pipelines [20]. What brains have in common is absorbed by the shared decoder and hypernetwork [21] as
+a learned prior conditioned on subject-specific structure carried by feature tables and a global code in the
+subject’s native space. We call the model anatomically grounded as it shares general anatomical knowledge
+learned across all subjects, which is not held in a shared template but tied to an explicit spatial representation
+of that subject’s anatomy in its own native space.
+Our model follows the Neural Radiance Field approach which is adapted to MRI diffusion signal by substi-
+tuting gradient vector g and strength b for viewing direction. Additionally unlike NeRF, which is supervised
+only by 2D images with integration of density and color sampled along camera rays, the diffusion signal is
+measured directly at every voxel, allowing for direct voxel-wise supervision without a rendering step. Our
+contributions are as follows:
+• Shared anatomy as a learned prior for neural reconstruction of the brain diffusion MRI signal in
+subject space.
+• A model that generalizes to unseen subjects, can be fit to any number of acquisitions, and is capable
+of being queried along any direction.
+• Evaluation with a standard tractography pipeline, comparing automated bundle segmentations from
+model predictions versus naive spherical harmonic (SH) interpolation with those of the complete scan.
+2
+Related work
+Recent advances in implicit neural representations have demonstrated that high-dimensional signals can
+be modeled as continuous functions parameterized by neural networks. Coordinate-based representations,
+including neural fields and related architectures, have been successfully applied to geometry, appearance,
+and volumetric data by learning functions that can be queried at arbitrary coordinates rather than stored on
+discrete grids. The introduction of Neural Radiance Fields (NeRF) further popularized this paradigm by
+showing that complex continuous signals can be represented compactly and reconstructed with high fidelity
+from sparse observations [22].
+Neural radiance fields and feature grids. Coordinate networks represent signals as continuous functions
+of position [18, 22, 23], with Fourier features [24] or periodic activations [25] supplying high spatial fre-
+quencies. Because a plain network is slow to fit, neural field methods have moved capacity into interpolated
+feature grids, such as multi-resolution hash tables in Instant-NGP [26], sparse octrees of features [27], and
+voxel grids [28, 29]. Our spatial latents are multi-resolution grids in this sense, but dense at every level. Such
+grid-based fields are better described as hybrid than as implicit: the field remains a continuous function of
+position, while its parameters are localized in space. Hashing makes that localization approximate, since
+2
+
+
+colliding positions share an entry, and it bounds memory for scenes that are mostly empty, whereas a brain
+MRI scan fills its bounding box.
+Direction is commonly handled in two ways in the current literature. NeRF [22] concatenates the encoded
+viewing direction after the density features; Instant-NGP [26] encodes it with spherical harmonics up to
+order 4 as network input; PlenOctrees [30] and Plenoxels [28] store spherical-harmonic coefficients of color
+per voxel and evaluate them at the viewing direction. We follow the input-encoding route and concatenate
+the encoded acquisition with the position features late, as in NeRF and instant-NGP, but restrict spherical
+harmonic basis functions to even orders given the antipodal symmetry of diffusion gradient vectors.
+Auto-decoders and conditioned fields. DeepSDF [18] introduced auto-decoders which optimize latent
+codes of different shapes jointly with a shared decoder, without an encoder [19]. Grids of interpolated
+local codes [31, 32] and global-plus-local hierarchies [33, 34] structure the latent spatially. Among neural
+radiance fields, CodeNeRF [35] fits shape and texture codes of a new object at test time against a frozen
+network, and NeRF in the Wild [36] optimizes a per-image appearance embedding. Scene representation
+networks [37] map a scene code to the weights of the scene’s network with a hypernetwork [38]. Our
+hypernetwork instead maps the subject code to predicted feature tables, and that prediction is used only as a
+prior on the fitted tables and is not used as a representation in itself (Sec. 3.5).
+Learning q-space structure.
+q-Space deep learning [39], DeepDTI [40] and spatio-angular convolu-
+tions [41] are feed-forward mappings: the input protocol is fixed at training time, the output lives on the
+voxel grid, and nothing is shared between subjects. Our protocol treats acquisition as a separate input co-
+ordinate, which can fit an arbitrary number of gradient directions and fits leave a subject representation that
+can be decoded at any position and acquisition.
+Implicit representations for diffusion MRI. Previous work has focused on per-scan representations: neural
+orientation distribution fields [13], their hash-encoded variant [14], continuous multi-shell spherical decon-
+volution [15] and direction-modulated networks interpolating q-space [16]. Each optimizes one network per
+scan, so spatial smoothness is the only prior. Several also target derived quantities (orientation distributions,
+deconvolution coefficients); we model the measured signal and leave the choice of downstream models open.
+Template space, atlases and harmonization. Conventional atlases such as MNI152 [17] average mul-
+tiple brains following deformable registration to a common space. Individual anatomy is carried by the
+deformation and the diffusion signal must be resampled and reoriented, all of which can introduce errors to
+downstream processing. Conditional implicit atlases replace the average image with a network that decodes
+templates conditioned on age or pathology from per-subject latent codes [42], but model anatomical contrast
+only, not diffusion or q-space. Cross-site harmonization maps rotation-invariant spherical-harmonic features
+between matched cohorts [43, 44] after registration to a template. Our model applies rigid alignment only,
+keeps each scan in subject space, and decodes to any protocol.
+3
+Methods
+Our goal is to learn a shared continuous representation of diffusion MRI signals from a population of sub-
+jects while preserving subject-specific variability. Given diffusion measurements defined over spatial coor-
+dinates, diffusion weighting, and gradient direction, the proposed framework combines a coordinate-based
+neural representation with a code-conditioned prior that enables information sharing across individuals. This
+section first describes the dataset, preprocessing, and signal formulation used throughout the study. We then
+discuss signal symmetries exploited by the model, introduce the network architecture and code-conditioned
+prior, and detail the optimization procedure. Finally, we describe the evaluation protocol and performance
+metrics used to assess reconstruction accuracy and generalization.
+3
+
+
+3.1
+Data and Splits
+We use the Human Connectome Project (HCP) Young Adult S1200 release consisting of 1,065 HCP young-
+adult subjects [45, 46] (1.25 mm isotropic; shells b = 1000,2000,3000 s/mm2 with 90 directions each)
+[20, 47], of which 1,015 subjects were used for training. The dataset comes minimally preprocessed with
+every subject rigidly aligned to the anterior–posterior commissure axes on a common grid. The validation
+and test set was organized in the following fashion:
+i. Thirty directions, ten per shell, were selected as part of the validation set. For each direction, volumes
+acquired within 5° on the same shell are excluded from training; 5° was selected to account for per-
+subject rotation of the b-vectors by motion correction and alignment.
+ii. All acquisitions were held out entirely for 50 subjects, which enabled us to evaluate predictions on
+completely unseen subjects.
+3.2
+Signal Model
+For each subject s, diffusion MRI provides a series of three-dimensional images acquired with different
+diffusion weightings and gradient directions. Each subject is represented on a 145 × 174 × 145 grid with
+1.25mm isotropic spacing. We denote normalized spatial coordinates by r = (x,y,z), with each coordinate
+scaled to [−1,1] along its corresponding grid axis. The x-axis follows the left–right direction, and x = 0
+corresponds to the mid-sagittal plane of the grid. The data share a common orientation and grid geometry,
+not exact voxel-wise correspondence across subjects.
+An acquisition condition is denoted by q = (b,g), where b ≥0 is the diffusion weighting and g ∈S2 is a
+unit diffusion-encoding direction. Here, q denotes the acquisition pair rather than the physical q-space wave
+vector and logb is used as the radial input coordinate. Let Ss(r,q) denote the measured signal for subject s
+at spatial location r under acquisition condition q. We estimate the baseline S0,s(r) as the voxel-wise median
+across all of the subject’s interspersed b = 0 volumes.
+To account for temporal changes in global signal intensity, we define a per-volume drift factor αs(q). Specif-
+ically, we computed the mean intensity within the brain mask per b0 volume, interpolated these values lin-
+early between b0 acquisitions, and divided them by the mean intensity across all b0 volumes. The baseline-
+and drift-normalized signal is
+Es(r,q) =
+Ss(r,q)
+αs(q)S0,s(r).
+(1)
+Rather than predicting Es directly, the model predicts its shifted logarithm:
+ys(r,q) = log(Es(r,q)+ε),
+ε = 0.05.
+(2)
+For signals substantially larger than ε, differences in this domain approximately reflect relative signal er-
+rors, while the offset limits sensitivity near zero. Before evaluation, predictions are mapped back to the
+normalized signal domain as
+bEs(r,q) = max{exp(bys(r,q))−ε, 0}.
+(3)
+The proposed model is a subject-conditioned function,
+fθ(r,q;Zs) ≈ys(r,q),
+(4)
+4
+
+
+where θ is shared across subjects and
+Zs =
+
+zg,s,T (1)
+s ,...,T (4)
+s ,Rs
+
+,
+(5)
+denotes the subject-specific latent representation, which is comprised of a global latent code, four feature
+tables, and a residual table, as defined below. Signal normalization is performed within each subject’s brain
+mask and only voxels within the mask are used for training; reconstructed voxels outside of the mask are
+assigned zero.
+3.3
+Symmetries
+Figure 1: Symmetries built into the model. (a) Antipodal symmetry is enforced by using even-order spherical
+harmonics. (b) Left-right symmetry is leveraged by folding across the mid-sagittal line, x = 0. For x < 0, the position
+r and gradient direction g are reflected by M = diag(−1,1,1).
+Antipodal symmetry. The diffusion-weighted magnitude signal is even in the gradient direction, E(r, b, g)
+= E(r, b, −g), and depicted graphically in Figure 1a. We expand the direction in the real spherical harmonic
+basis Y m
+l , with l the order of the harmonic and m its phase, |m| ≤l, in the form standard in diffusion
+MRI [48, 49]. These harmonics satisfy Y m
+l (−g) = (−1)lY m
+l (g), so an even function on the sphere has no
+odd-order component, and we encode the direction with the even orders only, as is standard for diffusion
+signals [48]. This is where the model departs from the spherical-harmonic direction encodings of radiance
+fields [26, 28, 30], which keep odd orders because radiance seen from d and from −d differs. The acquisition
+is encoded as
+a(b,g) =
+h
+log(1+b)
+log(1+bmax), ˜Y m
+l (g) : l ∈{0,2,4,6}, |m| ≤l
+i
+∈R29,
+(6)
+with bmax = 3000 s/mm2 and ˜Y m
+l
+= Y m
+l /rms(Y m
+l ) the 28 harmonics of orders 0, 2, 4 and 6 scaled to unit
+root-mean-square over the sphere. Because the basis is orthonormal, every harmonic has root-mean-square
+(4π)−1/2 and this scaling is the single constant
+√
+4π. By construction a(b,g) = a(b,−g): antipodal sym-
+metry holds exactly for every prediction.
+Left–right symmetry. Let M = diag(−1, 1, 1) be the reflection through the mid-sagittal plane. If the tissue
+at Mr is the mirror image of the tissue at r, diffusion there is often the mirror image too, and
+E(Mr,b,g) = E(r,b,Mg).
+(7)
+We use this as a prior by folding the spatial tables. With the fold and the accompanying direction
+5
+
+
+F(r) = (|x|,y,z),
+˜g(r,g) =
+(
+g
+x ≥0,
+Mg
+x < 0,
+(8)
+both hemispheres read the same half-table, and a query in the left hemisphere is answered as its mirrored
+query in the right, Figure 1b. The reflection acts trivially on the encoding: ˜Y m
+l (Mg) = ± ˜Y m
+l (g), with the
+minus sign exactly for the harmonics that are odd in gx, so the fold acts on a as a fixed diagonal sign matrix;
+and because a is even, mirroring by M or by −M is the same operation. Folding halves the number of table
+parameters and doubles the data seen by each one.
+Asymmetry residual. Real brains are only approximately symmetric, so the fold is a prior rather than a
+constraint. A low-resolution table R over the unfolded coordinates (x, y, z) is sampled alongside the folded
+tables; it is the only spatial latent that can differ between mirrored positions, and therefore carries left–right
+asymmetry. Its smooth component is regularized ten times more strongly than those of the folded tables
+(Sec. 3.6), encouraging shared bilateral structure to be represented primarily by the folded tables.
+3.4
+Architecture
+The NPC model architecture is shown in Figure 2 with each component described in depth below.
+Figure 2: Model Architecture. Position samples the subject’s folded tables and unfolded residual by trilinear in-
+terpolation; the position also enters as Fourier features. Position features, tables and code are then concatenated (⊕)
+before the trunk, which outputs acquisition-independent features before concatenation with the projected acquisition
+encoding. The head then maps these combined features into a single prediction of y, not shown. During training, a
+hypernetwork provides table predictions that serve to regularize the subject-specific representation.
+6
+
+
+Multi-resolution feature tables. The spatial latents of a subject are four tables T (k) ∈RC×(nk/2+1)×nk×nk
+with C = 4 channels and nk ∈{16,32,64,128}. Their nodes form regular lattices over the folded bounding
+box of the cohort’s brain masks, 72.5 × 191 × 144 mm; the extent along x is half that of the brain, so the
+lattice needs nk/2 + 1 nodes there. Table 1 lists the node spacing of each level. A level contributes to the
+trilinear interpolation of its eight nodes around the folded position,
+u(k)(r) =
+∑
+δ ∈{0,1}3
+wδ
+ F(r)
+
+T (k)
+i(F(r))+δ
+
+∈RC,
+(9)
+where i(·) is the lattice cell containing the position and wδ the trilinear weights of its corners. This is the
+multi-resolution encoding of Instant-NGP [26] with every level stored densely instead of hashed: the finest
+folded level has 1.06 M nodes, which is affordable per subject, and dense storage removes hash collisions. A
+single shared table modulated by the code performed worse in preliminary runs, so the parameters that carry
+a subject’s anatomy are kept per subject and localized in space. The levels serve two distinct purposes. The
+coarse levels, 163 and 323, have nodes 5–13 mm apart and describe the layout of ventricles, deep gray matter
+and major tracts; structure at this scale is predictable from a compact global code, and the hypernetwork
+predicts these tables in full. The fine levels resolve individual detail: 643 (2–3 mm) is predicted only in its
+smooth part, and 1283 (1.1–1.5 mm, the voxel scale) is not predicted by the hypernetwork and holds what is
+specific to the subject (Sec. 3.6).
+Table 1: Feature tables. Node spacing over the folded brain bounding box, and role in the prior.
+Level
+Nodes (folded)
+Spacing x / y / z (mm)
+Parameters
+Prior
+163 · coarse
+9 × 16 × 16
+9.1 / 12.8 / 9.6
+9,216
+predicted from the global code
+323 · coarse
+17 × 32 × 32
+4.5 / 6.2 / 4.6
+69,632
+predicted from the global code
+643 · fine
+33 × 64 × 64
+2.3 / 3.0 / 2.3
+540,672
+predicted; penalty split by frequency
+1283 · fine
+65 × 128 × 128
+1.1 / 1.5 / 1.1
+4,259,840
+not predicted; smooth part tied to the 643
+prediction
+residual R
+32 × 32 × 32 (unfolded)
+4.8 / 6.2 / 4.6
+131,072
+zero
+The asymmetry residual of Section 3.3, R ∈RC × 32 × 32 × 32 is sampled in the same way at the unfolded
+position, v(r) = trilinear(R,r) ∈RC.
+Positional encoding. The unfolded position also enters through sinusoids at ten octave frequencies [24],
+γ(r) =
+ sin(2jr), cos(2jr)
+
+j=0,...,9 ∈R60,
+(10)
+whose finest wavelength, 2π/29 in normalized units, is 1.1–1.3 mm. It supplies an absolute, unfolded posi-
+tion, which the folded per-subject tables cannot.
+Trunk. An eight-layer ReLU network ψ composed of two fully connected layers of width 512 followed by
+six residual blocks(h ←h + ReLU(W h)) [50]. This combines position, global code and local features into
+an acquisition-independent feature,
+h(r) = ψ
+
+γ(r), zg, u(1)(r), ..., u(4)(r), v(r)
+
+∈R512,
+(11)
+with input width of 4,176 and zg ∈R4096 the subject’s global code.
+Acquisition input and head. The encoded acquisition is projected linearly and concatenated with the trunk
+feature, and a MLP head η maps the pair to the prediction,
+7
+
+
+ˆy = η
+
+h(r), Wa a
+ b, ˜g(r,g)
+
++β a
+
+,
+(12)
+with Wa ∈R512 × 29. This is similar to the late direction input of NeRF [22] and Instant-NGP [26], whose
+color network takes the position features concatenated with the encoded viewing direction; features prior to
+concatenation are independent of the measurement such that latents fitted from one protocol decode to any
+other. Additionally, the trunk runs only once per voxel regardless of how many volumes are rendered. The
+decoder θ = (ψ, Wa, β a, η) has 4.32 M parameters and per-subject latents consists of 5.01 M parameters
+from the feature tables (Table 1) with 4,096 from the global code.
+3.5
+Code-conditioned prior
+The reconstruction loss alone does not determine where information about each subject’s diffusion structure
+is stored. To create a shared latent space across subjects, a hypernetwork Pξ was designed to map the global
+latent code to the predictions of the first three feature tables,
+Pξ(zg) =
+  ˆT
+(1), ˆT
+(2), ˆT
+(3)
+,
+(13)
+and consists of a linear layer that maps the 4,096-dimensional code to 20,480-dimensional latent, which
+is reshaped into a coarse folded lattice of shape (64,5,8,8). For each predicted level, sequential trilinear
+upsampling and 3D convolutions, kernel size of 3, are performed with output heads to match table channel
+size of 4. The prediction never enters the decoder and acts only as the regularizer to pull feature tables
+to it’s predictions, thereby training zg to describe each subject’s anatomy.
+ˆT
+(4) is not predicted by the
+hypernetwork as performance showed plateauing improvements on preliminary runs and our computing
+environment’s memory constraints.
+3.6
+Loss
+Let ∥·∥2 denote the sum of squares over all entries of a table, pool(·) the operator that average-pools a table
+to the next coarser lattice by a factor of two per axis, and up(·) trilinear upsampling back to the original
+lattice, so that up(pool(X) is the smooth component of a table X and X −up(pool(X)) its high-frequency
+remainder. For a batch D of samples (s,r,q), the loss has a data term and five per-subject penalty terms.
+Data term.
+Ldata =
+1
+|D|
+∑
+(s,r,q)∈D
+
+fθ(r,q;Zs)−ys(r,q)
+2
+.
+(14)
+Code. A quadratic penalty keeps the code bounded,
+Lcode = ∥zg∥2.
+(15)
+Coarse levels (k = 1, 2) are regularized to their predictions directly, the finer of which is weighted twice as
+strongly,
+Lcoarse = ∥T (1) −ˆT
+(1)∥2 + 2∥T (2) −ˆT
+(2)∥2.
+(16)
+8
+
+
+Predicted fine level (k = 3). With ∆= T (3) −ˆT
+(3), the smooth part of the deviation is penalized at full
+weight and its remainder at a fraction κ = 0.1,
+Lfine,3 = ∥pool(∆)∥2 + κ ∥∆−up(pool(∆))∥2.
+(17)
+Unpredicted fine level (k = 4). The 1283 table has no prediction of its own; its smooth part, which lives on
+the 643 lattice, is tied to the finest prediction available and its remainder shrunk weakly toward zero,
+Lfine,4 = ∥pool(T (4))−ˆT
+(3)∥2 + κ ∥T (4) −up(pool(T (4)))∥2.
+(18)
+Asymmetry residual. Its prior is zero, with the smooth part weighted ρ = 10,
+Lres = ρ ∥pool(R)∥2 + κ ∥R−up(pool(R))∥2.
+(19)
+Total. With λ = 10−4 and Es the mean over the subjects of the batch items,
+L
+ θ,ξ,{Zs}
+
+= Ldata + λ Es
+
+Lcode +Lcoarse +Lfine,3 +Lfine,4 +Lres
+
+.
+(20)
+The split in Eqs. 17–19 is what lets fine tables carry information. A fine table receives far fewer samples
+per entry than a coarse one (about 65 times fewer at 643 than at 163). Each entry settles where the pull of
+the data, which grows with its number of samples, balances the pull of the penalty, which does not; under a
+plain quadratic penalty, toward zero or toward a smooth prediction, the voxel-scale detail of a fine table is
+therefore pulled back to the prior. The split keeps the full weight on the smooth part of the deviation, which
+the code can predict, and applies a tenth of it (κ = 0.1) to the remainder, so voxel-scale detail is set mainly
+by the data.
+3.7
+Training, test-time fitting and protocol completion
+A training item is one subject, one gradient direction and 4,096 random brain-mask voxels. One epoch
+covers every voxel–direction pair once in expectation (≈2.1 × 1011 samples); the model is trained for
+two epochs. Shared parameters and latents use separate AdamW [51] groups (learning rates 4 × 10−4 and
+4 × 10−3, weight decay 10−3 on the shared parameters only, 10-cycle warm-up and cosine decay to one
+tenth its maximum value), bf16 autocast, batches of 128 items per GPU on six GPUs. Subjects are sharded
+across GPUs, so latents are stored locally and only shared gradients are averaged.
+A new subject is fitted by minimizing L over it latents Zs alone, with θ and ξ frozen (Sec. 3.6) from N shell-
+balanced, angularly spread volumes. Evaluation is then performed on the held-out directions. Fit length is
+set in proportion to the fitted data: the number of iterations is chosen so that each fitted volume–voxel pair
+is seen once on average, with a floor of approximately 1.3×108 samples. Fitting a subject requires about 4
+GB and rendering approximately 1 GB of GPU memory.
+Protocol completion. The complete HCP DWI acquisition protocol can be rendered by fitting any number
+of DWI acquisitions. All volumes of the subject’s protocol at every brain-mask voxel are written as NIfTIs
+which can be used for downstream tractography. We render the complete protocol for the fifty held-out
+subjects when fitting different sized subsamples of the total volumes acquired (1, 3, 10, 30) as well as all
+volumes, as shown in Section 4.2. The 30-volume series are then used as input for downstream evaluation
+described in (Section 3.8).
+9
+
+
+3.8
+Evaluation
+All errors are evaluated on the b0-normalized signal S/S0 itself ( ˆE against E, Eq. (1)). We report two metrics:
+MSE, which is the mean of ( ˆE −E)2 on brain-mask voxels and all held-out directions, and the angular
+correlation coefficient (ACC) [52], which measures the agreement of the signal’s angular structure. Specif-
+ically, ACC here refers to the correlation between the even spherical harmonic coefficients of orders 2–6 of
+the measured and the predicted signal, each fitted to a shell by least squares [48], and averaged over white-
+matter voxels, defined by the subject’s own FreeSurfer segmentation from structural scans labeled as wmparc
+in the HCP [20, 53] dataset, or by fiber bundle. The wmparc volume is resampled to the diffusion grid and
+kept where more than half of a voxel is white matter. We sample 20,000 voxels per held-out subject.
+Downstream tractography. A synthesized protocol is useful only if the analyses that consume it behave
+as they would on a measured scan. To this effect, we further evaluate the 30-volume fits of ten held-
+out subjects with a standard tractography pipeline in DSI Studio [54] using three conditions against the
+original data, referred to as the reference scan: (i) the 30 acquired volumes analyzed on their own (with all
+b0 volumes); (ii) a per-shell spherical harmonic interpolation of the same 30 volumes to the full protocol
+(Laplace–Beltrami regularized least squares [48] with maximum order l = 2, the highest supported by ten
+directions per shell); and (iii) NPC’s completion.
+Every condition is reconstructed identically, by generalized q-sampling imaging (GQI) [55] with a diffusion
+sampling length ratio of 1.25 and tensor-derived metrics fitted to the b = 1000 s/mm2 shell alone. Eleven
+fiber bundles are then segmented in each condition by the pipeline’s automated tract segmentation against its
+population tract atlas: the corticospinal tract, medial lemniscus, anterior thalamic radiation and optic radia-
+tion; the arcuate, inferior fronto-occipital, inferior longitudinal and uncinate fasciculi and the frontoparietal
+cingulum; and the forceps minor and major. All but the forceps are segmented bilaterally. Bundles are com-
+pared with the reference bundle by the Dice coefficient, overlap, and overreach [56], and by bundle-mean
+FA and MD. Voxelwise comparisons of fiber orientation and of tensor-derived FA are restricted to the same
+per-subject white-matter mask used for ACC, described above.
+Ablations. We compare the full model with two ablations. Shallow decoder: the earlier decoder — a two-
+layer trunk, a 512 →128 →1 head, and a projected acquisition that multiplies the trunk features element-
+wise instead of concatenation — with the same latents, prior, loss and schedule (2.48 M decoder parameters
+against 4.32 M). No 1283 level: the 1283 table is removed, so that the finest table is 643; hypernetwork,
+decoder, loss and schedule are those of the full model (0.75 M latent parameters per subject against 5.01 M).
+4
+Results
+4.1
+Reconstruction
+On training subjects, the full model predicts directions excluded from fitting with an MSE of 0.0064 ±
+0.0012 and an ACC of 0.852 ± 0.016 (Table 2). Figure 3 shows predicted signal of one training subjects at
+different validation directions with zoomed-in axial crops and multiple axial levels at one of these shown in
+Figures 4–5. Unseen subjects fitted on all volumes reaches a MSE of 0.0067 ± 0.0009 and ACC of 0.842 ±
+0.016 with a few example test subjects shown in Figure 6. Ablations performed with a shallow decoder or
+no 1283 table performs worse with higher MSE and lower ACC on validation directions, as shown on Table
+2.
+10
+
+
+Table 2: Accuracy on training subjects. MSE ± SD on S/S0 over held-out directions on the whole brain across
+the 947 training subjects that have at least one held-out direction. Mean ACC± SD on per-subject white matter
+segmentations at b = 2000 s/mm2 (using approx. 4,096 voxels per subject) across the same 947 subjects. Latent
+parameters are per subject.
+Model
+Latent parameters
+MSE
+ACC
+Full model
+5,014,528
+0.0064 ± 0.0012
+0.852 ± 0.016
+Shallow decoder
+5,014,528
+0.0067 ± 0.0012
+0.828 ± 0.017
+No 1283 level
+754,688
+0.0071 ± 0.0013
+0.833 ± 0.016
+Figure 3: NPC predictions on Held-out directions for 1 training subject. Rows: 6 volumes whose gradient
+directions were never fitted during training with two from each shell (b = 1000, 2000 and 3000, top to bottom); the top
+row is the volume of Figures 4, 5 and 11. Columns: axial, coronal and mid-sagittal slices (left to right) with predicted,
+measured, and absolute error sub-columns. Pixel values are represented as S/S0 over 0–0.74 at b = 1000, 0–0.61 at b
+= 2000 and 0–0.55 at b = 3000 with error color scale of 0–0.3 in each row. The measured slices carry noise which is
+expected in single acquisitions.
+11
+
+
+Figure 4: Detail at native resolution (1.25mm, nearest-neighbor rendering), showing the periventricular white matter
+and left internal capsule on the zoomed-in axial crop (top) and corpus callosum in the zoomed-in sagittal crop (bottom).
+Grayscale pixel intensities correspond to S/S0 over 0 – 0.86 (axial) and 0 – 0.71 (sagittal).
+Figure 5: Reconstruction at seven axial levels for the same subject and held-out b = 1000s/mm2 volume as in the
+top row of Fig. 3. Here, z denotes the slice index going in caudocranial direction. Columns show the predicted signal,
+measured signal, and absolute error, with grayscale pixel intensities scaled to S/S0 over 0 – 0.77 an error range of 0 –
+0.3.
+12
+
+
+Figure 6: Held-out subjects fitted on all of their training volumes. For all subjects the decoder was frozen. Rows,
+from top to bottom represent subjects 103818, 104820, 109830, 111413, 114823, 129331, 140319 and 146836. A held-
+out b = 1000 volume in axial, coronal and mid-sagittal planes are shown from left to right with predicted, measured
+and absolute error sub-columns. Pixel intensities show S/S0 from 0 – 0.76 with error color scale of 0 – 0.3.
+13
+
+
+4.2
+Protocol sparsity
+Figure 7: Accuracy on held-out subjects against the number of fitted volumes. All fits were performed with the
+decoder frozen with error bars showing mean ± SD across subjects. (a) MSE on S/S0 over held-out directions on all
+brain voxels. (b) ACC in white matter voxels at b = 2000 s/mm2 .
+Accuracy degrades gradually down to ten fitted volumes (MSE 0.0073, ACC 0.823) and steeply below
+five, reaching an MSE of 0.0134 and an ACC of 0.548 from a single volume, where the tables are under-
+determined and the fit relies on the prediction based on the global code (Figure 7). The fit still recovers
+anatomy at the sparse budgets, as shown in Figure 8.
+Figure 8: Prediction against the number of fitted volumes. Zoomed-in axial crops of periventricular white matter
+(top) and sagittal crops of the corpus callosum (bottom) of the measured volume and NPC renders when fitted from 1,
+3, 10, 30 and all volumes, on a held-out subject at a held-out b = 1000 acquisition. Pixel intensities are scaled to show
+S/S0 over 0 – 0.87 (axial) and 0 – 0.75 (sagittal)
+14
+
+
+Figure 9: Automated segmentation of the corticospinal tract and the medial lemniscus for one held-out subject
+after fitting 30 volumes. Rows (from top to bottom) represent the reference scan, subsampled scan, spherical-harmonic
+interpolation, our NPC model. Projections of the left-sided (blue) and right-sided (orange) bundles over the reference
+scan’s FA map in coronal and left sagittal planes are shown with the white outline representing the segmented bundle
+from the reference scan. Dice scores between each prediction and the reference scan is listed below each bundle per
+condition.
+15
+
+
+Table 3: Bundle agreement with the reference scan. Dice, overlap (OL), and overreach (OR) [56] on ten held-out
+subjects when fitted on 30 volumes; mean ± SD over each bundle with left and right pooled (n = 20, except the forceps,
+which are single bundles, n = 10, and the arcuate, n = 19 as automated segmentation from one subject’s reference scan
+of the right arcuate failed and was excluded). IFOF: inferior fronto-occipital fasciculus; ILF: inferior longitudinal
+fasciculus. The highest Dice, highest overlap and lowest overreach among the three 30-volume conditions are in bold
+compared before rounding.
+Bundle
+Condition
+Dice
+OL
+OR
+Corticospinal
+NPC
+0.67 ± 0.04
+0.61 ± 0.06
+0.22 ± 0.11
+subsampled scan
+0.61 ± 0.06
+0.63 ± 0.09
+0.46 ± 0.13
+SH interpolation
+0.59 ± 0.07
+0.55 ± 0.10
+0.33 ± 0.14
+Medial lemniscus
+NPC
+0.66 ± 0.03
+0.58 ± 0.06
+0.18 ± 0.08
+subsampled scan
+0.63 ± 0.04
+0.66 ± 0.07
+0.45 ± 0.12
+SH interpolation
+0.64 ± 0.05
+0.66 ± 0.08
+0.39 ± 0.13
+Ant. thalamic rad.
+NPC
+0.69 ± 0.02
+0.64 ± 0.04
+0.23 ± 0.08
+subsampled scan
+0.65 ± 0.04
+0.68 ± 0.06
+0.41 ± 0.12
+SH interpolation
+0.64 ± 0.05
+0.58 ± 0.06
+0.23 ± 0.07
+Optic radiation
+NPC
+0.70 ± 0.04
+0.66 ± 0.06
+0.23 ± 0.10
+subsampled scan
+0.63 ± 0.07
+0.67 ± 0.13
+0.46 ± 0.20
+SH interpolation
+0.62 ± 0.08
+0.65 ± 0.11
+0.47 ± 0.24
+Arcuate
+NPC
+0.62 ± 0.10
+0.59 ± 0.09
+0.31 ± 0.13
+subsampled scan
+0.61 ± 0.09
+0.62 ± 0.10
+0.42 ± 0.16
+SH interpolation
+0.56 ± 0.10
+0.51 ± 0.11
+0.31 ± 0.12
+IFOF
+NPC
+0.70 ± 0.02
+0.64 ± 0.03
+0.19 ± 0.05
+subsampled scan
+0.65 ± 0.04
+0.65 ± 0.06
+0.35 ± 0.10
+SH interpolation
+0.67 ± 0.05
+0.64 ± 0.07
+0.27 ± 0.07
+ILF
+NPC
+0.68 ± 0.03
+0.63 ± 0.04
+0.21 ± 0.04
+subsampled scan
+0.66 ± 0.06
+0.69 ± 0.08
+0.39 ± 0.10
+SH interpolation
+0.69 ± 0.04
+0.69 ± 0.05
+0.31 ± 0.09
+Uncinate
+NPC
+0.70 ± 0.03
+0.61 ± 0.04
+0.14 ± 0.05
+subsampled scan
+0.71 ± 0.04
+0.86 ± 0.03
+0.58 ± 0.14
+SH interpolation
+0.76 ± 0.02
+0.82 ± 0.03
+0.34 ± 0.06
+Cingulum
+NPC
+0.70 ± 0.03
+0.65 ± 0.05
+0.19 ± 0.06
+subsampled scan
+0.69 ± 0.05
+0.72 ± 0.07
+0.37 ± 0.08
+SH interpolation
+0.70 ± 0.05
+0.67 ± 0.06
+0.25 ± 0.07
+Forceps minor
+NPC
+0.78 ± 0.03
+0.72 ± 0.03
+0.14 ± 0.06
+subsampled scan
+0.79 ± 0.03
+0.80 ± 0.04
+0.24 ± 0.05
+SH interpolation
+0.80 ± 0.03
+0.78 ± 0.04
+0.18 ± 0.05
+Forceps major
+NPC
+0.75 ± 0.03
+0.69 ± 0.03
+0.14 ± 0.04
+subsampled scan
+0.76 ± 0.01
+0.76 ± 0.03
+0.25 ± 0.06
+SH interpolation
+0.78 ± 0.03
+0.80 ± 0.04
+0.25 ± 0.07
+4.3
+Downstream tractography
+NPC gives the highest Dice of the three conditions for seven of the eleven bundles (Table 3), including
+the corticospinal tract (0.67 ± 0.04, against 0.61 ± 0.06 for the subsampled scan and 0.59 ± 0.07 for the
+interpolation) and the medial lemniscus (0.66 ± 0.03, against 0.63 ± 0.04 for the subsampled scan and 0.64
+± 0.05 for the interpolation), with the least overreach. An example test subject’s automated corticospinal
+tract and medial lemniscus segmentations across the three conditions are compared to the reference in Fig-
+ure 9. Spherical harmonic interpolation leads on the inferior longitudinal and uncinate fasciculi and the
+forceps major and minor. For the corticospinal tract and medial lemniscus bundles, NPC’s bundle-mean FA
+is within 3% of the reference scan, whereas the subsampled scan overestimates it and the interpolation un-
+derestimates it (Table 4). Overall, while NPC’s bundles are smaller than the reference bundles (76 – 83% of
+16
+
+
+Table 4: Bundle diffusion metrics. The same bundles and subjects as Table 3, with the reference scan, the subject’s
+reference scan, as the first row of each bundle. Fractional anisotropy (FA), mean diffusivity (MD), and ACC metrics
+of the diffusion tensor with metrics closest to the reference in bold. Each metric is measured over that condition’s
+defined bundle, so they are the combined effect of changes in the tensor and changes in the segmented volume. ACC
+is not reported for the subsampled scan, which has no signal at the shell’s other directions and perfectly matches the
+reference scan in the subsampled directions.
+Bundle
+Condition
+FA
+MD (10−3 mm2/s)
+ACC
+Corticospinal
+Reference scan
+0.528 ± 0.017
+0.734 ± 0.017
+–
+NPC
+0.516 ± 0.021
+0.729 ± 0.021
+0.858 ± 0.013
+subsampled scan
+0.559 ± 0.024
+0.753 ± 0.028
+–
+SH interpolation
+0.467 ± 0.022
+0.735 ± 0.029
+0.770 ± 0.021
+Medial lemniscus
+Reference scan
+0.490 ± 0.020
+0.768 ± 0.022
+–
+NPC
+0.476 ± 0.025
+0.773 ± 0.027
+0.813 ± 0.029
+subsampled scan
+0.506 ± 0.022
+0.785 ± 0.037
+–
+SH interpolation
+0.416 ± 0.021
+0.779 ± 0.033
+0.745 ± 0.029
+Ant. thalamic rad.
+Reference scan
+0.426 ± 0.025
+0.752 ± 0.041
+–
+NPC
+0.410 ± 0.030
+0.738 ± 0.043
+0.796 ± 0.020
+subsampled scan
+0.481 ± 0.030
+0.741 ± 0.054
+–
+SH interpolation
+0.397 ± 0.030
+0.733 ± 0.053
+0.667 ± 0.027
+Optic radiation
+Reference scan
+0.514 ± 0.045
+0.783 ± 0.061
+–
+NPC
+0.499 ± 0.042
+0.780 ± 0.056
+0.834 ± 0.018
+subsampled scan
+0.539 ± 0.033
+0.788 ± 0.046
+–
+SH interpolation
+0.443 ± 0.040
+0.776 ± 0.051
+0.778 ± 0.024
+Arcuate
+Reference scan
+0.464 ± 0.037
+0.740 ± 0.039
+–
+NPC
+0.444 ± 0.036
+0.741 ± 0.039
+0.813 ± 0.015
+subsampled scan
+0.493 ± 0.032
+0.750 ± 0.041
+–
+SH interpolation
+0.402 ± 0.029
+0.751 ± 0.039
+0.740 ± 0.026
+IFOF
+Reference scan
+0.515 ± 0.022
+0.777 ± 0.027
+–
+NPC
+0.493 ± 0.023
+0.777 ± 0.024
+0.818 ± 0.015
+subsampled scan
+0.527 ± 0.025
+0.789 ± 0.034
+–
+SH interpolation
+0.437 ± 0.024
+0.775 ± 0.033
+0.744 ± 0.021
+ILF
+Reference scan
+0.466 ± 0.020
+0.775 ± 0.026
+–
+NPC
+0.447 ± 0.023
+0.776 ± 0.027
+0.810 ± 0.016
+subsampled scan
+0.495 ± 0.028
+0.788 ± 0.031
+–
+SH interpolation
+0.405 ± 0.025
+0.777 ± 0.030
+0.749 ± 0.017
+Uncinate
+Reference scan
+0.382 ± 0.026
+0.820 ± 0.040
+–
+NPC
+0.366 ± 0.025
+0.809 ± 0.036
+0.712 ± 0.019
+subsampled scan
+0.425 ± 0.024
+0.823 ± 0.036
+–
+SH interpolation
+0.342 ± 0.022
+0.817 ± 0.038
+0.585 ± 0.026
+Cingulum
+Reference scan
+0.469 ± 0.039
+0.764 ± 0.041
+–
+NPC
+0.452 ± 0.039
+0.758 ± 0.040
+0.783 ± 0.028
+subsampled scan
+0.502 ± 0.038
+0.769 ± 0.040
+–
+SH interpolation
+0.420 ± 0.035
+0.755 ± 0.047
+0.709 ± 0.040
+Forceps minor
+Reference scan
+0.505 ± 0.032
+0.787 ± 0.035
+–
+NPC
+0.494 ± 0.029
+0.771 ± 0.033
+0.807 ± 0.011
+subsampled scan
+0.545 ± 0.030
+0.765 ± 0.041
+–
+SH interpolation
+0.453 ± 0.028
+0.759 ± 0.036
+0.706 ± 0.028
+Forceps major
+Reference scan
+0.598 ± 0.020
+0.789 ± 0.039
+–
+NPC
+0.594 ± 0.021
+0.771 ± 0.032
+0.846 ± 0.010
+subsampled scan
+0.604 ± 0.018
+0.779 ± 0.038
+–
+SH interpolation
+0.518 ± 0.021
+0.761 ± 0.037
+0.806 ± 0.019
+17
+
+
+their volume), they achieve better Dice scores over most segmented white matter tracts due to a far smaller
+degree of overreach with similar overlap. This holds when the baselines are trimmed to sizes similar to
+NPC’s volume, keeping the densest voxels, with Dice falling to 0.65 ± 0.01 for the subsampled scan and
+0.65 ± 0.02 for SH interpolation, against 0.69 ± 0.01 for NPC when compared to the reference scan across
+all fiber bundles. Of each condition’s bundle volume, 0.76 ± 0.02 lies inside the reference bundle for NPC,
+against 0.64 ± 0.02 and 0.69 ± 0.02 respectively, which corresponds to higher positive predictive value
+(precision) of the segmented voxel being within the reference white matter tract.
+Across white matter, ACC at b = 2000 s/mm2 is higher for NPC than for SH interpolation (0.838 ± 0.016
+against 0.792 ± 0.019; n = 50) and NPC consistently outperforms SH interpolation on all 11 white matter
+tracts, Table 4. Across most bundles (10/11), NPC shares a closer FA to the reference scan, while MD is
+more mixed.
+NPC sits between the two baselines on second peaks and crossing fibers. We count a second fiber when a
+voxel’s second ODF peak exceeds 0.6 times the Otsu threshold of that condition’s quantitative anisotropy
+map, DSI Studio’s default, and classify white matter voxels as either single-fiber or crossing by comparing
+to the reference scan. NPC places a spurious second peak in 2.8 ± 0.2% of single-fiber voxels, against 11.2
+± 1.2% for the subsampled scan and 1.2 ± 0.1% for SH interpolation, and detects a second peak in 33.8 ±
+2.1% of crossing voxels, against 54.5 ± 1.1% and 13.1 ± 0.8% (n = 10).
+4.4
+Ablations
+On training subjects the deeper decoder lowers MSE from 0.0067 to 0.0064 and raises ACC from 0.828
+to 0.852 (Table 2). Its three changes were adopted together because each improved angular accuracy in
+preliminary sweeps with each individual contribution at full scale not measured. Removing the 1283 level
+raises MSE to 0.0071 and lowers ACC to 0.833, which with 15% of the latent parameters matches the
+shallow decoder’s angular accuracy.
+When evaluated on the held-out subjects, both ablations have a lower ACC than the full model at every
+number of fitted volumes (Figure 7; one example subject shown in Figure 10): from all volumes, 0.820 for
+the shallow decoder and 0.803 without the 1283 level, against 0.842. The shallow decoder matches the full
+model’s MSE from ten volumes on, so its deficit is angular. Without the 1283 level MSE is higher at every
+budget (0.0088 against 0.0067 from all volumes).
+4.5
+Information carried by the latents
+Without the 1283 table the code-only readout is similar (ACC 0.674 against 0.665), and the deeper decoder
+raises it from 0.603 to 0.665.
+Every component carries content the decoder relies on (Table 5, Figure 11): switching off any single table
+level lowers ACC from 0.852 to 0.67 – 0.73. The asymmetry residual, the smallest latent and the only one
+pulled toward zero rather than toward a prediction from the code, still lowers ACC to 0.774 when removed;
+it is the only latent that can represent left–right differences, since the other tables are shared by the two
+hemispheres.
+18
+
+
+Figure 10: Full model and its two ablations on a held-out subject. Measured followed by full, shallow decoder,
+and no 1283 model predictions and absolute error on a held-out b = 1000 volume in axial (top two rows) and sagittal
+(bottom two rows) crops. Each model is fitted using all of the subject’s training volumes with its decoder frozen. Pixel
+intensities show S/S0 over 0 – 0.87 (axial) and 0 – 0.75 (sagittal) with shared error color scale 0 – 0.3. RMSE is over
+the brain voxels of the crop.
+19
+
+
+Table 5: Decoding without the per-subject tables. ACC on the 947 training subjects of Table 2 (mean ± SD), for
+three readouts of each trained model: all latents; code only, in which every table is replaced by the hypernetwork’s
+prediction from the code; and all tables zero.
+Model
+Readout
+ACC
+Full model
+all latents
+0.852 ± 0.016
+code only
+0.665 ± 0.018
+all tables zero
+0.340 ± 0.023
+Shallow decoder
+all latents
+0.828 ± 0.017
+code only
+0.603 ± 0.022
+all tables zero
+0.098 ± 0.018
+No 1283 level
+all latents
+0.833 ± 0.016
+code only
+0.674 ± 0.017
+all tables zero
+0.415 ± 0.024
+Figure 11: Decoding with parts of the latents removed (same subject and volume as the top row of Figure 3).
+The first row shows the measured values followed by renders from the full model; with every table replaced by the
+hypernetwork’s prediction from the global latent; all tables zero; and the 1283 level, the 643 level or the asymmetry
+residual switched off alone. The global code retains each subject’s ventricular and coarse white-matter anatomy, but
+loses its cortical and voxel-level detail. Pixel intensities are S/S0 scaled to 0 – 0.78 with absolute error shown below
+the predictions with error color scale of 0 – 0.35.
+20
+
+
+5
+Discussion
+We demonstrate that a single decoder, shared by 1,015 subjects, with individual anatomy carried by per-
+subject latents, can reproduce the measured signal of novel gradient directions on unseen subjects with
+only a small loss of accuracy. Accuracy continues to be relatively well-preserved when fitting up to ten
+acquisitions during test-time optimization and falls steeply below five, the junction at which the fitted tables
+become under-determined. The ablations separate the contributions of the decoder and of the latents. The
+decoder contributes as much to angular accuracy as the finest feature table. Every level of the hierarchy
+carries content the decoder uses, and what the code alone predicts is not significantly changed by removing
+the finest table, which the hypernetwork never predicts, suggesting that only global anatomy is represented
+in the code.
+For tractography, the main finding is that, at 30 fitted volumes, NPC reaches a Dice score similar to or higher
+than either baseline condition over the majority of fiber bundles, primarily attributable to its lower overreach.
+This profile can suit some clinical questions better than others. In surgery, the aim is to leave the tract
+intact [3] and smaller fiber bundles can make the margin look wider than it actually is. In neuromodulation,
+where the target can correspond to a white matter tract location, NPC’s precision is higher, 0.76 ± 0.02
+against 0.64 ± 0.02 for the subsampled scan and 0.69 ± 0.02 for SH interpolation. These findings suggest
+that it is better suited to finding the right target than to determining a safe margin. NPC’s angular signal also
+agrees more closely with the reference with higher mean ACC, 0.838 ± 0.016 for NPC versus 0.792 ± 0.019
+for SH interpolation, across white matter as well as all evaluated white matter tracts. Additionally, mean
+bundle FA matched more closely with that of the reference scan for nearly all evaluated bundles, suggesting
+that NPC may help deliver better quantitative measurements for fiber bundles in which these metrics are
+used for prognostication or monitoring of disease progression.
+5.1
+Limitations
+This study has two main limitations, primarily relating to generalizability and downstream evaluation. NPC
+was trained on data consisting of only healthy young adults at a single site and scanner and its ability to
+translate to other scanners, populations, and pathological conditions remains untested. The learned prior also
+likely favors anatomy resembling the training cohort, which contains siblings and relatives. Secondly, the
+downstream evaluation measures agreement with automated tractography labels derived from the reference
+scan. These labels were not independently verified and its correspondence with anatomical ground truth is
+undetermined. Furthermore, valuation was only performed on ten subjects at one fitting budget using DSI
+Studio’s default thresholds. While NPC’s higher precision and agreement with the reference scan is higher,
+it does not establish that this can be directly used to localize a treatment target, which would need further
+investigation in the clinical setting.
+6
+Conclusion
+We introduced NPC, an anatomically grounded neural parametric representation in which a single decoder
+leverages a shared anatomic prior, learned across more than 1,000 subjects, to model diffusion signal while
+subject-specific latent variables carry individual anatomy. NPC can fit unseen subjects scanned with dif-
+ferent acquisition protocols with any number of acquisition volumes to be reconstructed along any gradient
+direction.
+This design should be easily extendable to larger cohorts with the natural next step to test whether scaling
+21
+
+
+across multiple sites and scanners as well as diverse patient populations, including various disease patholo-
+gies, can improve the model’s performance. This would help identify whether this shared anatomical prior
+can be useful beyond healthy young adults and utilized in the treatment of disease.
+References
+[1] P. J. Basser, J. Mattiello, and D. LeBihan. MR diffusion tensor spectroscopy and imaging. Biophysical
+Journal, 66(1):259–267, 1994.
+[2] O. Ciccarelli, M. Catani, H. Johansen-Berg, C. Clark, and A. Thompson. Diffusion-based tractography
+in neurological disorders: concepts, applications, and future developments. The Lancet Neurology, 7
+(8):715–727, 2008.
+[3] J.-S. Wu, L.-F. Zhou, W.-J. Tang, Y. Mao, J. Hu, Y.-Y. Song, X.-N. Hong, and G.-H. Du. Clinical
+evaluation and follow-up outcome of diffusion tensor imaging-based functional neuronavigation: a
+prospective, controlled study in patients with gliomas involving pyramidal tracts. Neurosurgery, 61
+(5):935–949, 2007.
+[4] A. Asturias, N. Saez-Calveras, J. Yu, F. Feltrin, M. Jha, V. Sharma, J. A. Maldjian, P. O’Suillebhain,
+and B. R. Shah.
+MRI-guided high-intensity focused ultrasound in movement disorders: targeting
+pathologic brain circuits with precision imaging, from the AJR special series on critical anatomy.
+American Journal of Roentgenology, pages 1–11, 2026. doi: 10.2214/AJR.25.34168.
+[5] V. Krishna, F. Sammartino, P. Agrawal, B. K. Changizi, E. Bourekas, M. V. Knopp, and A. Rezai.
+Prospective tractography-based targeting for improved safety of focused ultrasound thalamotomy. Neu-
+rosurgery, 84(1):160–168, 2019.
+[6] B. R. Shah, V. T. Lehman, T. J. Kaufmann, D. Blezek, J. Waugh, D. Imphean, F. F. Yu, T. R. Patel,
+S. Chitnis, R. B. Dewey, J. A. Maldjian, and R. Chopra. Advanced MRI techniques for transcranial
+high intensity focused ultrasound targeting. Brain, 143(9):2664–2672, 2020.
+[7] F. S. Feltrin, R. Chopra, N. Pouratian, M. Elkurd, R. El-Nazer, L. Lanford, W. Dauer, and B. R. Shah.
+Focused ultrasound using a novel targeting method four-tract tractography for magnetic resonance-
+guided high-intensity focused ultrasound targeting. Brain Communications, 4(6):fcac273, 2022.
+[8] J. M. Holcomb, R. Chopra, F. S. Feltrin, M. Elkurd, R. El-Nazer, L. McKenzie, P. O’Suilleabhain, J. A.
+Maldjian, W. Dauer, and B. R. Shah. Improving tremor response to focused ultrasound thalamotomy.
+Brain Communications, 5(4):fcad165, 2023.
+[9] Andreas Seas, Katrina Hon, David Chung, Lynne Todd, Bhavya R Shah, Shivanand P Lad, and Stephen
+Harward. Four-tract tractography: multiparametric direct targeting of the dentatorubrothalamic tract.
+Neurosurgical Focus: Video, 11(2):V2, 2024. doi: 10.3171/2024.7.FOCVID2483.
+[10] P. Riva-Posse, K. S. Choi, P. E. Holtzheimer, A. L. Crowell, S. J. Garlow, J. K. Rajendra, C. C. McIn-
+tyre, R. E. Gross, and H. S. Mayberg. A connectomic approach for subcallosal cingulate deep brain
+stimulation surgery: prospective targeting in treatment-resistant depression. Molecular Psychiatry, 23
+(4):843–849, 2018.
+[11] A. Horn, M. Reich, J. Vorwerk, N. Li, G. Wenzel, Q. Fang, T. Schmitz-H¨ubsch, R. Nickl, A. Kupsch,
+J. Volkmann, A. A. K¨uhn, and M. D. Fox. Connectivity predicts deep brain stimulation outcome in
+Parkinson disease. Annals of Neurology, 82(1):67–78, 2017.
+22
+
+
+[12] S. Farquharson, J.-D. Tournier, F. Calamante, G. Fabinyi, M. Schneider-Kolsky, G. D. Jackson, and
+A. Connelly. White matter fiber tractography: why we need to move beyond DTI. Journal of Neuro-
+surgery, 118(6):1367–1377, 2013.
+[13] W. Consagra, L. Ning, and Y. Rathi. Neural orientation distribution fields for estimation and uncer-
+tainty quantification in diffusion MRI. Medical Image Analysis, 93:103105, 2024.
+[14] M. M. Dwedari, W. Consagra, P. M¨uller, ¨O. Turgut, D. Rueckert, and Y. Rathi. Estimating neural
+orientation distribution fields on high resolution diffusion MRI scans. In MICCAI, 2024.
+[15] T. Hendriks, A. Vilanova, and M. Chamberland. Implicit neural representation of multi-shell con-
+strained spherical deconvolution for continuous modeling of diffusion MRI. Imaging Neuroscience, 3,
+2025.
+[16] T. Zeng, J. Feng, T. Sun, G. Lao, M. Zhang, L. Wang, J. Liu, Y. Zhang, and H. Wei. MINeR: Direction-
+modulated implicit neural representation enables ultrafast multi-shell diffusion MRI. Medical Image
+Analysis, 2026.
+[17] V. Fonov, A. C. Evans, K. Botteron, C. R. Almli, R. C. McKinstry, and D. L. Collins. Unbiased average
+age-appropriate atlases for pediatric studies. NeuroImage, 54(1):313–327, 2011.
+[18] J. J. Park, P. Florence, J. Straub, R. Newcombe, and S. Lovegrove. DeepSDF: Learning continuous
+signed distance functions for shape representation. In CVPR, 2019.
+[19] P. Bojanowski, A. Joulin, D. Lopez-Paz, and A. Szlam. Optimizing the latent space of generative
+networks. ICML, 2018.
+[20] M. F. Glasser et al. The minimal preprocessing pipelines for the Human Connectome Project. Neu-
+roImage, 80:105–124, 2013.
+[21] Vinod Kumar Chauhan, Jiandong Zhou, Ping Lu, Soheila Molaei, and David A Clifton. A brief review
+of hypernetworks in deep learning: Vk chauhan et al. Artificial Intelligence Review, 57(9):250, 2024.
+[22] B. Mildenhall, P. P. Srinivasan, M. Tancik, J. T. Barron, R. Ramamoorthi, and R. Ng. NeRF: Repre-
+senting scenes as neural radiance fields for view synthesis. In ECCV, 2020.
+[23] L. Mescheder, M. Oechsle, M. Niemeyer, S. Nowozin, and A. Geiger. Occupancy networks: Learning
+3D reconstruction in function space. In CVPR, 2019.
+[24] M. Tancik, P. P. Srinivasan, B. Mildenhall, S. Fridovich-Keil, N. Raghavan, U. Singhal, R. Ramamoor-
+thi, J. T. Barron, and R. Ng. Fourier features let networks learn high frequency functions in low
+dimensional domains. In NeurIPS, 2020.
+[25] V. Sitzmann, J. N. P. Martel, A. W. Bergman, D. B. Lindell, and G. Wetzstein. Implicit neural repre-
+sentations with periodic activation functions. In NeurIPS, 2020.
+[26] T. M¨uller, A. Evans, C. Schied, and A. Keller. Instant neural graphics primitives with a multiresolution
+hash encoding. ACM Trans. Graph. (SIGGRAPH), 2022.
+[27] T. Takikawa, J. Litalien, K. Yin, K. Kreis, C. Loop, D. Nowrouzezahrai, A. Jacobson, M. McGuire,
+and S. Fidler. Neural geometric level of detail: Real-time rendering with implicit 3D shapes. In CVPR,
+2021.
+23
+
+
+[28] S. Fridovich-Keil, A. Yu, M. Tancik, Q. Chen, B. Recht, and A. Kanazawa. Plenoxels: Radiance fields
+without neural networks. In CVPR, 2022.
+[29] C. Sun, M. Sun, and H.-T. Chen. Direct voxel grid optimization: Super-fast convergence for radiance
+fields reconstruction. In CVPR, 2022.
+[30] A. Yu, R. Li, M. Tancik, H. Li, R. Ng, and A. Kanazawa. PlenOctrees for real-time rendering of neural
+radiance fields. In ICCV, 2021.
+[31] S. Peng, M. Niemeyer, L. Mescheder, M. Pollefeys, and A. Geiger. Convolutional occupancy networks.
+In ECCV, 2020.
+[32] R. Chabra, J. E. Lenssen, E. Ilg, T. Schmidt, J. Straub, S. Lovegrove, and R. Newcombe. Deep Local
+Shapes: Learning local SDF priors for detailed 3D reconstruction. In ECCV, 2020.
+[33] P. Palafox, A. Boˇziˇc, J. Thies, M. Nießner, and A. Dai. NPMs: Neural parametric models for 3D
+deformable shapes. In ICCV, 2021.
+[34] S. Giebenhain, T. Kirschstein, M. Georgopoulos, M. R¨unz, L. Agapito, and M. Nießner. Learning
+neural parametric head models. In CVPR, 2023.
+[35] W. Jang and L. Agapito. CodeNeRF: Disentangled neural radiance fields for object categories. In
+ICCV, 2021.
+[36] R. Martin-Brualla, N. Radwan, M. S. M. Sajjadi, J. T. Barron, A. Dosovitskiy, and D. Duckworth.
+NeRF in the Wild: Neural radiance fields for unconstrained photo collections. In CVPR, 2021.
+[37] V. Sitzmann, M. Zollh¨ofer, and G. Wetzstein.
+Scene representation networks: Continuous 3D-
+structure-aware neural scene representations. In NeurIPS, 2019.
+[38] D. Ha, A. Dai, and Q. V. Le. HyperNetworks. In ICLR, 2017.
+[39] V. Golkov et al. q-Space deep learning: Twelve-fold shorter and model-free diffusion MRI scans.
+IEEE Trans. Med. Imaging, 35(5):1344–1351, 2016.
+[40] Q. Tian et al.
+DeepDTI: High-fidelity six-direction diffusion tensor imaging using deep learning.
+NeuroImage, 219:117017, 2020.
+[41] M. Lyon, P. Armitage, and M. A. ´Alvarez. Spatio-angular convolutions for super-resolution in diffusion
+MRI. In NeurIPS, 2023.
+[42] M. Dannecker, V. Sideri-Lampretsa, S. Starck, A. Mihailov, M. Milh, N. Girard, G. Auzias, and
+D. Rueckert. CINeMA: Conditional implicit neural multi-modal atlas for a spatio-temporal repre-
+sentation of the perinatal brain. IEEE Trans. Med. Imaging, 2025.
+[43] S. Cetin Karayumak, S. Bouix, L. Ning, A. James, T. Crow, M. Shenton, M. Kubicki, and Y. Rathi.
+Retrospective harmonization of multi-site diffusion MRI data acquired with different acquisition pa-
+rameters. NeuroImage, 184:180–200, 2019.
+[44] A. De Luca et al. Cross-site harmonization of multi-shell diffusion MRI measures based on rotational
+invariant spherical harmonics (RISH). NeuroImage, 259:119439, 2022.
+[45] D. C. Van Essen, S. M. Smith, D. M. Barch, T. E. J. Behrens, E. Yacoub, and K. Ugurbil. The WU-
+Minn Human Connectome Project: An overview. NeuroImage, 80:62–79, 2013.
+24
+
+
+[46] S. N. Sotiropoulos et al. Advances in diffusion MRI acquisition and processing in the Human Connec-
+tome Project. NeuroImage, 80:125–143, 2013.
+[47] J. L. R. Andersson and S. N. Sotiropoulos. An integrated approach to correction for off-resonance
+effects and subject movement in diffusion MR imaging. NeuroImage, 125:1063–1078, 2016.
+[48] M. Descoteaux, E. Angelino, S. Fitzgibbons, and R. Deriche. Regularized, fast, and robust analytical
+Q-ball imaging. Magnetic Resonance in Medicine, 58(3):497–510, 2007.
+[49] J.-D. Tournier, F. Calamante, and A. Connelly. Robust determination of the fibre orientation distribu-
+tion in diffusion MRI: Non-negativity constrained super-resolved spherical deconvolution. NeuroIm-
+age, 35(4):1459–1472, 2007.
+[50] K. He, X. Zhang, S. Ren, and J. Sun. Deep residual learning for image recognition. In CVPR, 2016.
+[51] D. P. Kingma and J. Ba. Adam: A method for stochastic optimization. In ICLR, 2015.
+[52] A. W. Anderson. Measurement of fiber orientation distributions using high angular resolution diffusion
+imaging. Magn. Reson. Med., 54:1194–1206, 2005.
+[53] B. Fischl, D. H. Salat, E. Busa, M. Albert, M. Dieterich, C. Haselgrove, A. van der Kouwe, R. Killiany,
+D. Kennedy, S. Klaveness, A. Montillo, N. Makris, B. Rosen, and A. M. Dale. Whole brain segmenta-
+tion: Automated labeling of neuroanatomical structures in the human brain. Neuron, 33(3):341–355,
+2002.
+[54] DSI Studio (F.-C. Yeh). doi:10.1038/s41592-025-02762-8, 2025. [title, authors and venue to be veri-
+fied], 2025.
+[55] F.-C. Yeh, V. J. Wedeen, and W.-Y. I. Tseng. Generalized q-sampling imaging. IEEE Transactions on
+Medical Imaging, 29(9):1626–1635, 2010.
+[56] K. H. Maier-Hein et al. The challenge of mapping the human connectome based on diffusion tractog-
+raphy. Nature Communications, 8:1349, 2017.
+25
