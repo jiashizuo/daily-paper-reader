@@ -1,0 +1,1799 @@
+Connectome-guided qubit layout for a quantum generative model
+of brain activity
+Milan Nemy1,2
+1 Department of Cognitive Systems and Neurosciences, Czech Institute of Informatics, Robotics and
+Cybernetics, Czech Technical University in Prague, Prague, Czech Republic
+2 Division of Clinical Geriatrics, Center for Alzheimer Research, Department of Neurobiology, Care
+Sciences and Society, Karolinska Institutet, Stockholm, Sweden
+E-mail: milan.nemy@cvut.cz
+Abstract
+Near-term quantum processors couple each qubit to at most four neighbours, and a generative
+model that runs without routing can therefore represent only a small, fixed set of pairwise
+interactions. Which variables are placed on neighbouring qubits then becomes the central
+modelling decision. We show that independent prior knowledge about the data can guide
+this decision, using the human brain as a test case: white-matter connectivity measured by
+diffusion MRI determines which brain regions are assigned to coupled qubits in a quantum
+generative model of their resting-state functional MRI co-activation. Instantaneous quantum
+polynomial circuits were trained classically on 120 subjects of the Human Connectome Project
+and sampled on two IBM processors (156-qubit Heron, 120-qubit Nighthawk) with one
+two-qubit gate per coupler, up to 100 qubits and 300 CZ gates, without error mitigation. In
+three configurations (34 brain areas on Heron; 34 areas and 100 regions on Nighthawk) the
+connectome-guided layout reproduced 14.8%, 24.3% and 12.6%, respectively, of the pairwise
+co-activation variance of 60 held-out subjects, against a mean of 5.3%, 5.2% and 1.2% for
+random layouts on the same qubits, and outperformed every one of thirty random controls. A
+comparison of layout rules at 100 qubits showed that the gain is not merely geometric: layouts
+guided by streamline counts outperformed layouts guided by streamline length (12.5% against
+9.6%), and adding homotopic connections raised the explained share to 15.8%. Hardware
+results followed classical predictions (correlation of 0.98 to 0.99 in every configuration), and
+the ordering of layout rules replicated in a second parcellation with 200 regions. We derive
+three structural properties of these circuits that explain why layout governs their performance.
+The circuits are classically simulable and no quantum advantage is claimed. The results
+establish data-informed layout as a design principle for quantum generative models of scientific
+data.
+1
+Introduction
+Generative models built from parameterised quantum circuits, known as Born machines, define a
+probability distribution over bit strings through the measurement statistics of a quantum state [1].
+A recent line of work has removed the main practical obstacle to their use: for instantaneous
+quantum polynomial (IQP) circuits, expectation values of Pauli-Z words can be estimated
+efficiently on a classical computer [2]; the model can therefore be trained classically and the
+quantum processor is needed only to draw samples [3,4]. Such models have since been sampled
+on superconducting processors at 28–153 qubits for random-graph generation [5], at 64 qubits for
+calorimeter images with circuits compiled to the native coupling graph [6], and at sizes beyond
+the number of available qubits through noise injection, which decomposes the circuit into smaller
+clusters [7].
+1
+arXiv:2612.13528v1  [quant-ph]  8 Dec 2026
+
+
+These demonstrations share a constraint that has received little attention as a modelling
+question. Two-qubit gate errors limit current devices to a few hundred entangling gates, and each
+qubit is coupled to at most three or four neighbours. A circuit that avoids routing can therefore
+place a parameterised interaction on at most one pair of variables per coupler: for 100 variables
+on a lattice with 150 couplers, that is 150 of the 4 950 pairs of variables. Which variables are
+placed on neighbouring qubits is then the dominant modelling decision, yet in existing work the
+assignment follows the natural order of the data (pixels, graph edges) or is left to the compiler.
+Circuit structures informed by the problem or by similarities in the data have been proposed
+and studied in simulation [8, 9]. Whether prior knowledge about the data can determine the
+assignment, and whether the benefit persists under hardware noise, has to our knowledge not
+been tested with matched controls.
+The human brain offers a well-defined test case. Diffusion MRI tractography gives an estimate
+of the white-matter connections between cortical regions, and resting-state functional MRI
+(rs-fMRI) gives the statistical dependencies between the activity of the same regions. The two
+are related but far from identical: structural connectivity explains a limited share of functional
+connectivity, more for directly connected pairs and less at fine parcellations [10–13], streamline
+counts are imperfect measures of connection strength [14,15], and the homotopic connections
+between corresponding regions of the two hemispheres are estimated poorly [12]. Binarised
+rs-fMRI activity has been described extensively with pairwise models: the pairwise maximum-
+entropy (Ising) model reproduces the pattern statistics of small sets of regions [16, 17], and
+event-based descriptions retain most of the information in functional connectivity [18,19]. This
+raises a natural question for a hardware-limited model, namely whether anatomy can indicate
+which region pairs to couple when only a few dozen pairs can be coupled.
+We study this question with a controlled hardware experiment. IQP circuits are trained on
+co-activation statistics of 120 subjects, with regions assigned to qubits such that the summed
+structural connectivity of the coupled region pairs is maximal, and are compared with ten random
+layouts on the same physical qubits and couplers, so that circuit shape, depth, gate count and
+device noise are identical and only the assignment differs. The outcome is the share of pairwise
+co-activation variance of 60 held-out subjects that the samples reproduce. Experiments were run
+on two IBM processors with different coupling graphs, at 34 and 100 regions.
+We make four contributions. (1) We present a controlled demonstration of data-informed
+layout on hardware: in three configurations on two processors, at 34 and 100 qubits, the
+connectome-guided layout outperformed every random layout on identical qubits and couplers.
+(2) We show that the benefit of the anatomical prior is not explained by spatial proximity alone:
+in a comparison of layout rules at 100 qubits, layouts guided by streamline counts outperformed
+layouts guided by streamline length, homotopic connections added a further gain, and the
+ordering replicated classically in a second parcellation with 200 regions. (3) We derive three
+structural properties of IQP Born machines that explain why layout governs performance: a
+gate between two measured qubits creates a correlation only through the imbalance of their
+marginals, correlations do not propagate along chains of gates, and unmeasured qubits alone give
+only classical mixtures of independent variables. (4) We provide a reproducible benchmark with
+scientific data: hardware results agree with classical predictions, all circuits, raw measurement
+outcomes and analysis code are public, and classical reference models provide a reference for a
+coupler-limited model.
+We do not claim a quantum advantage. The brain serves here as a data source with rich,
+independently measured structural prior knowledge, and the present study quantifies the benefit
+of such knowledge on a device with a few hundred usable gates.
+2
+
+
+2
+Methods
+The study comprised four steps (figure 1). (1) Regional rs-fMRI signals were converted to binary
+activity patterns with one bit per brain region and volume. (2) A quantum circuit with one qubit
+per region was trained on a classical computer. A qubit is the elementary unit of a quantum
+processor and returns 0 or 1 when it is measured; a quantum circuit is a sequence of operations
+(gates) on the qubits, here with adjustable parameters. The parameters were trained to reproduce
+two statistics of the binary patterns of a group of training subjects: how often each region is
+active, and how often each pair of regions is active in the same volume. (3) The trained circuit
+was executed repeatedly on a quantum processor. Each execution, termed a shot, ends with
+a measurement of all qubits and returns one bit string with one bit per region. (4) Pairwise
+correlation coefficients computed from these bit strings were compared with those computed
+from the rs-fMRI of a separate group of test subjects. Two-qubit gates, which generate statistical
+dependence between two bits, were applied only to pairs of qubits that are directly connected on
+the processor; such a connection is termed a coupler. The assignment of brain regions to qubits,
+termed the layout, therefore determines which pairs of regions receive a gate. The structural
+connectome obtained from diffusion MRI was used only to choose the layout and entered neither
+the training nor the evaluation.
+z = 1.5
+active
+a  Regional fMRI signals → bit strings
+time (volumes)
+|0⟩
+|0⟩
+|0⟩
+|0⟩
+|0⟩
+RZZ on every coupler
+b  One gate per coupler, no routing
+trained classically, sampled on the processor
+H
+H
+RZ
+M
+H
+H
+RZ
+M
+H
+H
+RZ
+M
+H
+H
+RZ
+M
+H
+H
+RZ
+M
+connectome-guided
+random (control)
+same qubits, couplers, gates and noise;
+only the assignment of regions differs
+thick line: coupler joins strongly co-active regions
+random
+guided
+0
+5
+10
+15
+Hardware explained share,
+60 test subjects (%)
+1.2%
+12.6%
+c  Which region sits on which qubit?
+d  Evaluation (100 regions)
+Figure 1. Design of the study. (a) Regional rs-fMRI signals are binarised: a region is active in a
+volume when its z-score exceeds 1.5; each volume is thus a bit string. (b) The generative model is an IQP
+circuit with one RZZ gate on every coupler of a fixed patch of qubits, trained classically and sampled on
+the processor. (c) The only free choice is the assignment of regions to qubits. The connectome-guided
+layout places structurally connected regions on couplers; controls are random layouts on the same qubits
+and couplers. (d) Outcome measure: explained share, computed from the pairwise correlation coefficients
+of the bit strings of a circuit and of the rs-fMRI of the 60 test subjects (hardware explained share on
+ibm_berlin at 100 regions; bars, connectome-guided layout and mean of the ten random layouts; dots,
+individual random layouts). Panels (a)–(c) are schematic.
+3
+
+
+2.1
+Data
+Two public EBRAINS datasets derived from the Human Connectome Project (HCP) young-adult
+cohort [20] were used: parcellated resting-state BOLD time series (v1.0 [21]) and structural
+connectomes (v1.1 [22]) of 200 healthy subjects, described in [23]. The rs-fMRI dataset comprises
+four runs of 1 200 volumes per subject (repetition time 0.72 s), processed by the dataset authors
+from HCP data that had passed the minimal preprocessing pipelines [24] and denoising with ICA-
+FIX [25]. The structural connectomes were obtained by the dataset authors from probabilistic
+whole-brain tractography (MRtrix3, multi-shell multi-tissue constrained spherical deconvolution,
+10 million streamlines) and give the streamline count and the mean streamline length for each
+pair of regions. Both datasets were used in the Schaefer parcellation with 100 regions and 17
+networks [26,27].
+The subjects were split once, with a fixed random seed, into 20 pilot, 120 training and 60 test
+subjects. The pilot subjects were used for all decisions on the binary representation of the rs-fMRI
+signals. The training subjects provided the targets of circuit training. The test subjects were not
+used for circuit training or for the construction of the layouts; the outcome measures and the
+analyses of appendices A and C were computed from them. The layout rules (b)–(e) of section 2.5
+were, however, defined after the results of the count-based layouts on the test subjects had been
+seen; the comparison of the rules was therefore repeated in a second parcellation (section 2.8).
+2.2
+Preprocessing and binarisation
+Each run was linearly detrended, the mean signal over all regions was regressed out (global signal
+regression), and each regional signal was z-scored within the run. A region was defined as active
+in a volume when its z-score exceeded 1.5, which was the case in 6.8% of all combinations of
+region and volume at both spatial resolutions defined below (test subjects). Each volume was
+thereby represented by a bit string with one bit per region (1, active; 0, inactive). The proportion
+of volumes in which a region is active is referred to as its activity rate.
+Two spatial resolutions were analysed. The first consists of the 100 regions of the parcellation.
+The second consists of 34 areas. For each area the regional signals of one of the 17 networks
+within one hemisphere were averaged without weighting; detrending, global signal regression
+(with the mean of the 34 area signals as the global signal) and z-scoring were then applied to the
+area signals. Where no distinction is required, the term region refers to both. For the structural
+connectome of the 34 areas, the streamline counts of each subject were summed over the pairs of
+constituent regions, and the streamline length between two areas was the mean of the lengths of
+the constituent region pairs, weighted by their mean streamline counts. Homotopic pairs were
+defined at 34 areas as the two areas with the same network label in opposite hemispheres (17
+pairs), and at 100 regions as two regions with identical labels in opposite hemispheres (41 pairs;
+18 regions have no such counterpart).
+Gaussian surrogate signals for the analysis in appendix A were generated by multivariate phase
+randomisation with amplitude adjustment [28,29], which preserves the marginal distributions of
+the regional signals and, approximately, their covariance and power spectra.
+2.3
+Model and structural properties
+The generative model is a quantum circuit of the instantaneous quantum polynomial (IQP) type,
+in which all parameterised gates commute with each other, with n qubits, one per region. A
+measured 1 was interpreted as an active region. A measurement of all qubits at the end of the
+circuit returns a bit string of length n, and repeated executions of the same circuit return bit
+strings drawn from a fixed probability distribution, which is determined by the parameters of
+the circuit. The circuit has two kinds of parameters: one angle θi for each qubit i, and one angle
+4
+
+
+Θij for each pair of qubits (i, j) to which a two-qubit gate is applied. Such a pair is referred to
+as a coupled pair, and the two qubits of a coupled pair are referred to as neighbours. Circuits
+with additional qubits that are not measured are considered in remark 3. In circuit notation, the
+circuit is H⊗n D(θ, Θ) H⊗n applied to the initial state |0 . . . 0⟩, where H is the Hadamard gate
+and D = exp (i P θiZi + i P ΘijZiZj) is diagonal. Zi is the Pauli-Z operator of qubit i, which
+takes the value +1 for outcome 0 and −1 for outcome 1.
+The statistics of the bit strings can be computed on a classical computer. For a set a of
+qubits, let Za denote the product of Zi over the qubits i ∈a. Its expectation value has a closed
+form as an average over uniformly random auxiliary bit strings x [2,4]; these are variables of the
+computation and are distinct from the bit strings returned by the circuit:
+⟨Za⟩= Ex∈{0,1}n
+Y
+i∈a
+cos
+
+2θi + 2
+X
+k/∈a
+Θik (−1)xk
+
+
+(1)
+The mean ⟨Zi⟩is obtained with a = {i} and the pair moment ⟨ZiZj⟩with a = {i, j}; the
+activity rate of region i is (1 −⟨Zi⟩) /2. Only gates that act on exactly one qubit of the set a
+contribute to this expression; the same rule underlies Pauli propagation in these circuits [30].
+Three consequences of this expression determine which correlations a circuit with few coupled
+pairs can produce. They are stated below as remarks, and proofs are given in appendix B.
+Remark 1 (a gate between two measured qubits produces a covariance only
+through their means). The gate between measured qubits i and j does not change the pair
+moment ⟨ZiZj⟩; its only effect on this pair is to reduce the two means ⟨Zi⟩and ⟨Zj⟩by the
+factor cos 2Θij. The covariance ⟨ZiZj⟩−⟨Zi⟩⟨Zj⟩changes as a consequence. If i and j share no
+neighbour, the covariance is aiaj sin2 2Θij, where ai is the mean that qubit i would have without
+this gate (cos 2θi if it has no other gate). The covariance is therefore zero for any gate angle
+when one of the two regions is active in half of the bit strings (ai = 0), and it is positive and can
+be large when both regions are mostly inactive.
+Remark 2 (no propagation along chains). If qubits i and j are not coupled to each other
+and no third qubit is coupled to both, their correlation is exactly zero, irrespective of the rest of
+the circuit. Correlations exist only between qubits that are coupled or share a neighbour. In the
+terminology of quantum circuits, this property is the light cone of a single layer of commuting
+gates, known from depth-one QAOA [31].
+Remark 3 (unmeasured qubits alone give classical mixtures). A circuit may contain
+additional qubits that are not assigned to a region and are not measured. If measured qubits are
+coupled only to unmeasured ones, the distribution of the bit strings is an equal-weight mixture
+of 2H product distributions, where H is the number of unmeasured qubits. This follows from the
+mixture representation of IQP circuits with hidden units, that is, unmeasured qubits [32,33].
+The remarks determined three design decisions. First, according to remark 1 the covariance
+produced by a gate between two measured qubits is zero when a region is active half of the
+time and increases as both regions become mostly inactive. The rs-fMRI signals were therefore
+binarised with a high threshold (section 2.2), at which a region is active in 6.8% of volumes.
+Second, additional unmeasured qubits, each coupled to the two qubits of one region pair, provided
+no benefit in simulation (appendix C), and all circuits run on hardware therefore contained
+measured qubits only. Third, according to remark 2 the correlations that a circuit can produce
+are determined by the set of region pairs that are assigned to coupled qubits or share a neighbour,
+that is, by the layout. A measure of layout quality that requires no trained circuit, the coupler
+share, follows from this property and is defined in section 2.8.
+5
+
+
+2.4
+Classical training
+The angles of each circuit were determined on a classical computer. The targets were the means
+µi and the pair moments Cij of the binary rs-fMRI patterns of the 120 training subjects, with
+active coded as −1 and inactive as +1 as for Zi. The corresponding quantities of the circuit, ⟨Zi⟩
+and ⟨ZiZj⟩, were estimated by Monte Carlo averaging of equation (1) over uniformly random bit
+strings; the estimator was implemented in JAX (code in the repository). Training minimised the
+loss
+L(θ, Θ) =
+1
+n(n −1)
+X
+i̸=j
+(⟨ZiZj⟩−Cij)2 + w 1
+n
+X
+i
+(⟨Zi⟩−µi)2,
+w = 5
+(2)
+The first sum runs over all pairs of regions, coupled or not, and the second over all regions.
+At each training step the loss was estimated without bias from two independent batches of 1 024
+random bit strings, each squared residual being replaced by the product of the residuals obtained
+from the two batches. The means were given a larger weight for two reasons: the correlation
+produced by a gate depends on the means of the two qubits (remark 1), and the outcome
+measure is normalised by the activity rates (section 2.7). The weight w = 5 was the same for
+all circuits. The angles were updated with the Adam rule for 3 000 steps, with a learning rate
+that decayed geometrically from 0.02 to 0.001. Single-qubit angles were initialised to reproduce
+the target means, with a small random perturbation (standard deviation 0.02), and each pair
+angle was initialised as the mean of two draws from a zero-mean normal distribution with a
+standard deviation of 0.05 or 0.15; of the two resulting fits, the one with the lower sum of the
+root-mean-square errors of the covariances and of the means with respect to the training targets
+was retained. For binary data this loss is closely related to the maximum mean discrepancy used
+in [4] with a kernel restricted to one- and two-body terms.
+On a quantum processor, errors of the gates and of the measurement alter the bit strings;
+these errors are referred to as hardware noise. For every trained circuit, the activity rates and
+pairwise correlation coefficients (section 2.7) expected in the absence of hardware noise were
+computed with the same estimator from 400 000 random bit strings (200 000 in the robustness
+analysis of section 3.5). They are referred to as the noise-free prediction of the circuit.
+2.5
+Circuit structure, device patches and layouts
+Circuit structure. On a superconducting processor a two-qubit gate can be applied directly only
+to two qubits that are connected by a coupler, and each qubit has at most three (ibm_aachen)
+or four (ibm_berlin) couplers. A gate between two qubits without a common coupler must be
+replaced by the compiler with a sequence of additional gates (routing). The number of gates
+added by routing depends on the pairs that receive a gate; circuits with different gate pairs would
+therefore be subject to different amounts of hardware noise, and the number of gates increases
+with the number of regions (appendix C). Routing was avoided by taking the structure of the
+circuit from the device. A connected set of n physical qubits, termed a patch, was selected, and
+the circuit contained one parameterised two-qubit gate (an RZZ rotation, which implements
+the term ΘijZiZj of section 2.3) on each coupler of the patch that satisfied the error thresholds
+given below and no other two-qubit gate. All circuits on a patch thereby had the same qubits,
+the same couplers and the same number of parameterised gates.
+Patch selection. Two processors were used: ibm_aachen (156 qubits; heavy-hex coupling
+graph, in which a qubit has at most three couplers) and ibm_berlin (120 qubits; square-lattice
+coupling graph, in which a qubit has at most four couplers). For each processor the calibration
+data at the time of circuit construction were read, and qubits with a readout error above 5%
+or a single-qubit gate error above 1% and couplers with a two-qubit gate error above 3% were
+excluded. From every remaining qubit a connected patch of n qubits was grown greedily: at each
+6
+
+
+step the neighbouring qubit with the most couplers into the patch was added (ties: lowest sum of
+the mean two-qubit gate error of these couplers and the readout error of the qubit). The patch
+with the most internal couplers was retained (ties: lowest sum of the readout errors of the qubits
+and twice the two-qubit gate errors of the internal couplers). The 34-qubit patch had 36 couplers
+on ibm_aachen and 50 couplers on ibm_berlin, and the 100-qubit patch on ibm_berlin had 150
+couplers. A circuit thus contained a gate for 36 or 50 of the 561 pairs of areas at 34 areas, and
+for 150 of the 4 950 pairs of regions at 100 regions.
+Layouts and layout rules. With the patch fixed, the only remaining choice is the layout, a
+one-to-one assignment of regions to the qubits of the patch (figure 1). Let E be the set of couplers
+of the patch, q(i) the qubit assigned to region i, and wij a symmetric weight between regions
+i and j. A guided layout maximises the sum of the weights over the region pairs assigned to
+coupled qubits,
+F(q) =
+X
+i<j
+wij 1 [(q(i), q(j)) ∈E]
+(3)
+The maximisation was performed by simulated annealing over swaps of two assignments (400
+sweeps, linear cooling), and each layout run on hardware is the best of five annealing runs. Five
+definitions of the weight, referred to as layout rules, were used: (a) the count-based rule, where
+wij is the mean over all subjects of log(1 + streamline count); (b) the proximity rule, where wij
+is the negative mean streamline length; (c) the count × length rule, where wij is the mean over
+subjects of log(1 + count × length / median length), with the length of a pair taken as the mean
+over the subjects in which the pair has streamlines and the median taken over all region pairs;
+(d) the length-standardised rule, which is weight (a) standardised within 20 bins of streamline
+length; and (e) the homotopic rule, which is weight (a) with the weight of the homotopic pairs of
+section 2.2 set to twice the maximum of weight (a). Every pair of regions had streamlines in at
+least one subject. Layouts are named after their rule (count-based layout, proximity layout, and
+so forth), and a layout obtained with any of the rules is referred to as a guided layout. On each
+patch, the count-based layout that was compared with the random layouts is referred to as the
+connectome-guided layout (figure 2).
+Controls. The controls were ten uniformly random layouts on the same patch. A random
+layout has the same physical qubits, the same couplers and the same number of parameterised
+gates as a guided layout on that patch; the two differ only in the region assigned to each qubit.
+The angles were trained separately for every layout (section 2.4).
+Configurations and comparisons. Circuits were run in three configurations of processor and
+spatial resolution: ibm_aachen (IBM Heron r3) with 34 areas, ibm_berlin (IBM Nighthawk r1)
+with 34 areas and ibm_berlin with 100 regions (table 1). Two comparisons were made in each
+configuration. In the comparison of guided and random layouts, the circuit with the connectome-
+guided layout was compared with the ten circuits with random layouts. In the comparison of
+layout rules, layouts obtained with different rules were compared on the same patch. At 34
+areas each of the five rules was represented by one layout. At 100 regions the count-based rule
+and the proximity rule were each represented by four layouts from separate searches (each the
+best of five annealing runs), in order to separate the effect of the rule from the effect of the
+particular layout returned by a search; the homotopic rule and the length-standardised rule were
+represented by one layout each, and the count × length rule was not run. The twelve circuits of
+this comparison were executed together. They included the connectome-guided layout as one of
+the four count-based layouts and two of the ten random layouts (the first, and the one with the
+highest noise-free explained share, defined in section 2.7).
+7
+
+
+C
+A
+A
+T
+B
+A
+B
+B
+C
+B
+A
+B
+P
+A
+P
+A
+C
+A
+B
+A
+C
+A
+A
+B
+B
+A
+C
+C
+B
+T
+B
+B
+A
+B
+A
+B
+B
+B
+C
+A
+P
+A
+B
+B
+B
+A
+C
+A
+C
+B
+B
+B
+A
+B
+T
+A
+B
+A
+C
+A
+C
+B
+A
+A
+P
+C
+A
+T
+C
+C
+A
+A
+B
+B
+B
+A
+A
+A
+B
+C
+B
+C
+A
+B
+B
+B
+A
+A
+B
+B
+B
+B
+A
+P
+A
+P
+A
+C
+T
+T
+A
+C
+A
+T
+B
+B
+C
+A
+B
+B
+A
+P
+A
+B
+B
+A
+A
+B
+A
+C
+A
+A
+B
+P
+A
+A
+C
+C
+B
+T
+B
+C
+B
+C
+A
+B
+A
+B
+B
+B
+B
+C
+A
+A
+C
+B
+B
+B
+C
+A
+C
+P
+A
+B
+A
+T
+B
+A
+P
+A
+B
+B
+A
+B
+A
+A
+C
+A
+C
+T
+P
+C
+P
+C
+C
+A
+T
+A
+C
+T
+B
+C
+B
+A
+B
+B
+A
+B
+A
+B
+B
+C
+B
+B
+B
+A
+A
+B
+A
+B
+A
+A
+A
+A
+a  ibm_aachen, heavy-hex patch (36 couplers)
+Random layout (one of ten)
+Connectome-guided (count-based) layout
+Homotopic layout
+b  ibm_berlin, square-lattice patch (50 couplers)
+Random layout (one of ten)
+Connectome-guided (count-based) layout
+Homotopic layout
+Visual (C, central; P, peripheral)
+Somatomotor (A, B)
+Dorsal attention (A, B)
+Salience/ventral attention (A, B)
+Limbic (A, B)
+Control (A, B, C)
+Default mode (A, B, C)
+Temporoparietal (T)
+Circle: left hemisphere
+Square: right hemisphere
+Figure 2. Layouts on the two 34-qubit patches. Physical qubits of (a) the heavy-hex patch of
+ibm_aachen (36 couplers) and (b) the square-lattice patch of ibm_berlin (50 couplers), with the area
+assigned to each qubit, coloured by network family (legend) and labelled with the subnetwork and drawn
+as a circle (left hemisphere) or a square (right hemisphere), for a random layout, the connectome-guided
+(count-based) layout and the homotopic layout. Line width: pairwise correlation coefficient of the two
+areas in the rs-fMRI of the test subjects (positive values; thin grey lines, coefficients of zero or below).
+The legend gives the subnetworks of each network family.
+8
+
+
+Table 1. Configurations of processor and spatial resolution, and the circuits run in each. All circuits of a
+configuration used the same patch. CZ gates: number of controlled-Z gates of a circuit after compilation
+(section 2.6). At 34 areas the layout of rule (a) in the comparison of layout rules is the connectome-guided
+layout.
+Configuration Qubits
+Couplers
+CZ gates
+Shots
+per
+circuit
+Guided versus
+random layouts
+Comparison of
+layout rules
+ibm_aachen,
+34 areas
+34
+36
+72
+100 000
+1 connectome-
+guided, 10
+random
+1 layout for each of
+rules (a)–(e)
+ibm_berlin,
+34 areas
+34
+50
+100
+30 080
+1 connectome-
+guided, 10
+random
+1 layout for each of
+rules (a)–(e)
+ibm_berlin,
+100 regions
+100
+150
+300
+30 080
+1 connectome-
+guided, 10
+random
+4 count-based, 4
+proximity, 1
+length-standardised,
+1 homotopic, 2
+random
+2.6
+Execution on hardware
+The circuits were run through Qiskit Runtime (qiskit 2.6.2, qiskit-ibm-runtime 0.52.1) with the
+SamplerV2 primitive in batch mode on ibm_aachen (IBM Heron r3) and ibm_berlin (IBM
+Nighthawk r1, 218 couplers, listed by IBM as an exploratory system). Each RZZ rotation was
+compiled into two controlled-Z (CZ) gates and single-qubit gates on the fixed physical qubits. The
+number of CZ gates of a circuit is therefore twice the number of couplers (table 1). A few circuits
+had 2–4 fewer CZ gates, as gates with negligible trained angles were removed in compilation.
+Pauli twirling of the two-qubit gates [34] and XY4 dynamical decoupling, two techniques that
+modify the executed circuit in order to reduce the effect of hardware noise, were applied. No
+error mitigation, that is, no correction of the measured bit strings or of the statistics computed
+from them for gate or readout errors, was applied. The number of shots per circuit was 100 000
+on ibm_aachen and 30 080 on ibm_berlin, where the default delay of 4 ms between shots limited
+the number of shots (appendix C). All circuits of a configuration were executed with the same
+settings. The circuits were submitted to the processor in jobs. The shots of each circuit were
+divided into five parts, and the parts of all circuits executed together were submitted in random
+order; slow drifts of the processor therefore affected these circuits alike. Preliminary runs with
+20 000 shots per circuit, which included the connectome-guided layout and two of the random
+layouts of each configuration, preceded the reported runs; their data are not part of the results.
+Every job contained two calibration circuits (all qubits prepared in 0, and all qubits prepared
+in 1), from which the readout error of each physical qubit was estimated. The mean readout error
+of the qubits of the patches, estimated from these calibration circuits, was 0.6% on ibm_aachen
+and 1.9% on ibm_berlin. According to the calibration data published by IBM on 28 November
+2026, the qubits of the patches had a median energy relaxation time T1 of 201 µs, a median
+dephasing time T2 of 234 µs and a median CZ error of 0.16% on ibm_aachen, and a median
+T1 of 326 µs and 331 µs, a median T2 of 227 µs and 246 µs (34-qubit and 100-qubit patch,
+respectively) and a median CZ error of 0.15% on ibm_berlin.
+2.7
+Outcome measure
+The outcome measure quantifies the agreement between the pairwise correlation coefficients
+of the bit strings of a circuit and those of the binary rs-fMRI patterns of the 60 test subjects.
+Let xi ∈{0, 1} denote the binary activity of region i, and let ⟨·⟩denote an average over bit
+9
+
+
+strings (for a circuit) or over volumes (for rs-fMRI). For rs-fMRI the averages were taken over all
+volumes of all subjects of the respective group together (4 800 volumes per subject). The pairwise
+correlation coefficient of regions i and j is
+cij =
+⟨xixj⟩−⟨xi⟩⟨xj⟩
+q
+⟨xi⟩(1 −⟨xi⟩) ⟨xj⟩(1 −⟨xj⟩)
+(4)
+which is the Pearson correlation coefficient of two binary variables. It differs from the pair
+moment Cij of section 2.4, which is not normalised. The explained share S of a circuit is
+S = 1 −
+P
+i<j(ccirc
+ij
+−ctest
+ij )2
+P
+i<j(ctest
+ij )2
+(5)
+where the coefficients ccirc are computed from the bit strings of the circuit, the coefficients
+ctest are computed from the binary rs-fMRI patterns of the test subjects, and the sums run over
+all pairs of regions (561 pairs at 34 areas, 4 950 at 100 regions), coupled or not. An explained share
+of 100% corresponds to equal coefficients for every pair, and 0% corresponds to a circuit with
+independent regions; negative values are possible. Two values of S are reported for each circuit
+run on hardware. For the hardware explained share, ccirc was computed from the bit strings
+measured on the processor. For the noise-free explained share, ccirc was taken from the noise-free
+prediction (section 2.4). For the classical reference models of section 2.8, S was computed in the
+same way from samples of the respective model.
+Differences between two explained shares are absolute differences and are given in %. Correla-
+tion coefficients were used in place of covariances for the following reason: hardware noise shifts
+the activity rates and thereby rescales covariances. Results for covariances, and results with a
+correction for the measured readout error, are given for comparison in supplementary table S1.
+The finite number of shots adds sampling noise to the coefficients computed from hardware
+bit strings, which lowers S by an amount that depends on the number of shots. This amount
+was estimated from two random halves A and B of the shots of a circuit as
+δ = 1
+4
+P
+i<j(cA
+ij −cB
+ij)2
+P
+i<j(ctest
+ij )2
+(6)
+averaged over 20 random splits. The reported hardware explained share is S + δ, which makes
+results obtained with different numbers of shots comparable. The correction δ was 0.15% on
+ibm_aachen, 0.5% on ibm_berlin at 34 areas and 0.7% on ibm_berlin at 100 regions; between
+the circuits of a configuration it differed by less than 0.03%.
+2.8
+Statistics
+Bootstrap intervals. Confidence intervals (CI) for explained shares and for their differences were
+obtained from 2 000 bootstrap resamples. For each circuit the shots were permuted randomly
+once and divided into 20 blocks. In each resample the 60 test subjects and, independently for
+each circuit, the 20 blocks were resampled with replacement. The correction δ of each circuit was
+estimated from the original shots and added as a constant. The same resampled subjects were
+used for all circuits within a resample; differences between circuits are therefore paired. For the
+difference between the connectome-guided layout and the best random layout, the maximum
+over the ten random layouts was taken within each resample.
+Coupler share and random assignments. The coupler share Q of a layout q is the proportion
+of the sum of squared pairwise correlation coefficients of rs-fMRI that belongs to the region pairs
+assigned to coupled qubits,
+10
+
+
+Q(q) =
+P
+i<j c2
+ij 1 [(q(i), q(j)) ∈E]
+P
+i<j c2
+ij
+(7)
+where the coefficients cij are computed from the rs-fMRI of the training subjects or of the
+test subjects, as stated in each case. A coupler share of 0.18, for example, means that the region
+pairs that receive a gate account for 18% of the sum of squared coefficients of all pairs. The
+coupler share depends only on the layout and on rs-fMRI; it requires neither a trained circuit
+nor a quantum processor.
+The coupler share was used as a measure of layout quality where a large number of layouts
+was compared and a circuit could not be trained for each of them. This use was checked on the
+layouts for which circuits were trained (the 15 circuits on each of the two 34-qubit patches and,
+on the 100-qubit patch, the 11 circuits of the comparison of guided and random layouts): across
+these circuits, the coupler share computed from the training subjects had a correlation of 0.99
+with the noise-free explained share.
+The coupler share served two purposes. The first was to test whether a guided layout could
+have been obtained by chance. For each patch, 100 000 uniformly random assignments of regions
+to qubits (random assignments) were drawn, and the coupler shares of the layout and of the
+random assignments were computed from the training subjects. The permutation p-value of the
+layout is the proportion of random assignments with a coupler share at least as large as that of
+the layout, with the layout itself counted. The second purpose was to quantify the variability
+of the layout search (next paragraph; section 3.3). As a reference for the coupler shares of the
+single annealing runs, a second set of 100 000 random assignments was drawn for each patch and
+for the grid of 200 regions described below, and their coupler shares were computed from the
+test subjects.
+Variability of the layout search. The layout search maximises F(q), the sum of the weights
+of a rule over the region pairs assigned to coupled qubits (equation (3)). Simulated annealing
+returns one of a large number of layouts with similar values of F(q), and these layouts can differ
+in their coupler share. To quantify the resulting variability, 20 annealing runs with different seeds
+were performed for each rule on each patch, and the coupler share of each resulting layout was
+computed from the test subjects. Each of these layouts is the result of a single annealing run,
+whereas each layout run on hardware is the best of five runs.
+Classical reference models. Two classical generative models of the binary patterns were fitted
+to the training subjects, and their explained share was computed from 1 000 000 samples per
+model. In the thresholded Gaussian model [35], a multivariate Gaussian variable with a latent
+correlation matrix is drawn, and a region is active when its component exceeds a threshold
+specific to the region. The latent correlations were obtained pair by pair from the activity rates
+and the pairwise correlation coefficients of the binary patterns and the resulting matrix was
+made positive definite by clipping its eigenvalues and rescaling it to a unit diagonal. This model
+has one parameter for every pair of regions. The Gaussian graphical model on the couplers
+is a thresholded Gaussian model with the same thresholds and with a latent precision matrix
+restricted to the coupled pairs of a given layout; its pairwise parameters therefore belong to the
+same region pairs as the gates of the circuit with that layout.
+Comparison of rules with layouts as the sample. The bootstrap interval of a difference between
+two rules refers to the layouts that were run; it does not include the variation between layouts
+obtained with the same rule. At 100 regions the difference between the count-based rule and the
+proximity rule was therefore also tested with the four layouts per rule as the sample (Welch's
+t-test, two-sided; Mann–Whitney test, one-sided).
+Replication in a second parcellation. The classical part of the analysis was repeated with
+the Schaefer parcellation with 200 regions and the same subjects, split and preprocessing. No
+processor was used; the regions were assigned to the sites of a hypothetical square grid of 10
+11
+
+
+× 20 sites with 370 couplers. Two definitions were added to those of sections 2.2 and 2.5: a
+proximity rule based on the Euclidean distance between region centroids in MNI space, and
+homotopic pairs defined as regions with identical labels in the two hemispheres (78 pairs). For
+each rule 20 single annealing runs were performed and the coupler share was computed from
+the test subjects; rules were compared by the difference of their mean coupler shares with a
+Welch interval. Circuits were trained for the best-of-five layout of each rule and for three random
+layouts, and their noise-free explained share was computed.
+3
+Results
+3.1
+Guided versus random layouts
+In each of the three configurations the connectome-guided layout had a higher hardware explained
+share than each of the ten random layouts on the same qubits and couplers (table 2; figure 3). Its
+difference from the best random layout was larger on ibm_berlin, at 34 areas and at 100 regions,
+than on ibm_aachen. Ten random layouts provide only a coarse reference distribution; the coupler
+share of the connectome-guided layout was therefore also compared with that of 100 000 random
+assignments on the same patch (section 2.8; supplementary table S2). The proportion of random
+assignments with a coupler share at least as large as that of the connectome-guided layout was
+below 0.05 in all three configurations, and at 100 regions no random assignment had a larger
+coupler share (table 2).
+Table 2. Guided versus random layouts. Hardware explained share of the connectome-guided layout, with
+its noise-free explained share in parentheses, and hardware explained share of the ten random layouts.
+The difference between the connectome-guided layout and the best random layout is given with its 95%
+CI (bootstrap over test subjects and shots, section 2.8). Permutation p: proportion of 100 000 random
+assignments with a coupler share, computed from the training subjects, at least as large as that of the
+connectome-guided layout.
+Configuration
+Connectome-
+guided
+Ten random layouts,
+mean (range)
+Guided minus best
+random (95% CI)
+Permutation p
+ibm_aachen, 34
+areas
+14.8% (16.5%)
+5.3% (0.8–11.2%)
+3.6 [2.2, 5.0]%
+0.040
+ibm_berlin, 34
+areas
+24.3% (29.2%)
+5.2% (−2.0–14.0%)
+10.3 [8.6, 11.8]%
+2.3 × 10−4
+ibm_berlin, 100
+regions
+12.6% (15.1%)
+1.2% (0.1–2.7%)
+9.9 [8.9, 10.6]%
+1 × 10−5
+The hardware explained shares followed the noise-free explained shares (figure 3; supplemen-
+tary table S3): across the eleven circuits of each configuration the Pearson correlation between
+the two was 0.99 on ibm_aachen, 0.98 on ibm_berlin at 34 areas and 0.99 on ibm_berlin at
+100 regions. For the connectome-guided layout, the hardware explained share was 0.90 of the
+noise-free explained share on ibm_aachen and 0.83 on ibm_berlin at both resolutions (table
+2). For the random layouts this ratio was lower (0.44 for their mean on ibm_berlin at 34 areas,
+where their mean noise-free explained share was 11.7%). The loss of explained share caused
+by hardware noise was of similar absolute size for the connectome-guided layout and for the
+random layouts (ibm_berlin, 34 areas: 4.9% and 3.7–8.4%, respectively); relative to the small
+noise-free explained share of the random layouts, the same loss is a larger proportion. For the
+circuit with the connectome-guided layout, hardware noise increased the proportion of active bits
+from 6.7–6.8% in the noise-free predictions of the three configurations to 9.0% on ibm_aachen,
+and to 13.0% (34 areas) and 14.2% (100 regions) on ibm_berlin.
+12
+
+
+0
+5
+10
+15
+20
+Noise-free explained share (%)
+0
+5
+10
+15
+20
+Hardware explained share (%)
+14.8%
+a  ibm_aachen, 34 areas
+    heavy-hex, 72 CZ
+0
+10
+20
+30
+Noise-free explained share (%)
+0
+5
+10
+15
+20
+25
+30
+24.3%
+b  ibm_berlin, 34 areas
+    square lattice, 100 CZ
+0
+5
+10
+15
+Noise-free explained share (%)
+0
+5
+10
+15
+12.6%
+c  ibm_berlin, 100 regions
+    square lattice, 300 CZ
+hardware = noise-free
+ten random layouts
+connectome-guided layout
+Figure 3. Connectome-guided layouts outperform random layouts on hardware. Hardware
+explained share against noise-free explained share for the connectome-guided layout and the ten random
+layouts in the three configurations.
+3.2
+Comparison of layout rules
+Regions that are spatially close are both strongly connected in tractography and strongly
+correlated in rs-fMRI [36–38]. A layout guided by streamline counts could therefore have a
+high explained share for purely geometric reasons. The count-based rule was compared with
+the proximity rule, which uses the mean streamline length only, and with the rules that use
+streamline length or homotopic connections in addition to the streamline count (table 3; figures
+4(a) and 5).
+Table 3. Comparison of layout rules. Hardware explained share, with the noise-free explained share in
+parentheses. The random row gives the mean of the ten random layouts of table 2. At 34 areas each rule is
+represented by one layout. At 100 regions the entries of the proximity rule and of the count-based rule are
+means of four layouts, followed by the range of the hardware explained share over the four layouts. The
+last column gives the noise-free explained share of circuits trained for a grid of 200 regions (section 2.8;
+one layout per rule, mean of three random layouts); these circuits were not run on hardware. –, not run.
+Layout rule
+ibm_aachen, 34
+areas
+ibm_berlin, 34
+areas
+ibm_berlin, 100
+regions
+Grid, 200
+regions
+(noise-free)
+Random
+5.3% (6.9%)
+5.2% (11.7%)
+1.2% (2.7%)
+1.2%
+Proximity
+14.5% (15.6%)
+13.7% (16.9%)
+9.6% (10.1%);
+7.5–11.5%
+7.1%
+Euclidean
+proximity
+–
+–
+–
+7.4%
+Count-based
+14.8% (16.5%)
+24.3% (29.2%)
+12.5% (12.7%);
+11.3–13.6%
+8.6%
+Count × length
+20.6% (21.8%)
+14.4% (19.9%)
+–
+8.3%
+Length-
+standardised
+25.1% (28.6%)
+26.0% (33.6%)
+7.6% (8.9%)
+6.2%
+Homotopic
+38.7% (40.8%)
+38.8% (52.2%)
+15.8% (18.6%)
+9.3%
+Streamline count and spatial proximity. At 100 regions the count-based layouts had a higher
+mean hardware explained share than the proximity layouts, and both were several times higher
+than the random layouts (table 3). For two of the four count-based layouts the hardware explained
+13
+
+
+Random
+Proximity
+Count-based
+Homotopic
+Length-standardised
+0
+5
+10
+15
+20
+Explained share (%)
+a  ibm_berlin, 100 regions
+hardware
+noise-free
+mean (hardware)
+ibm_aachen
+34 areas
+ibm_berlin
+34 areas
+ibm_berlin
+100 regions
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Coupler share (mean ± s.d.)
+b  20 single annealing runs
+Euclidean proximity
+Proximity
+Count-based
+Homotopic
+Length-standardised
+0.00
+0.02
+0.04
+0.06
+0.08
+0.10
+Coupler share
+random assignments
+(95% range)
+c  Grid, 200 regions
+Random
+Proximity
+Euclidean proximity
+Count-based
+Length-standardised
+Homotopic
+Figure 4. Layout rules. (a) Comparison of layout rules on hardware at 100 regions, with four layouts per
+rule for the count-based and the proximity rule; filled symbols, hardware explained share; open symbols,
+noise-free explained share; horizontal lines, mean hardware explained share of the layouts shown. One
+layout each is shown for the homotopic and the length-standardised rule, and two of the ten random
+layouts (section 2.5). (b) Coupler share, computed from the test subjects, on the three patches: mean
+± standard deviation over 20 single annealing runs per rule and, for Random, over 100 000 random
+assignments. (c) Coupler share of the 20 single annealing runs per rule in the 200-region parcellation; lines,
+means; grey band, 95% range of random assignments.
+0
+10
+20
+30
+40
+Noise-free explained share (%)
+0
+10
+20
+30
+40
+Hardware explained share (%)
+a  ibm_aachen, 34 areas, 72 CZ
+0
+10
+20
+30
+40
+50
+Noise-free explained share (%)
+0
+10
+20
+30
+40
+50
+b  ibm_berlin, 34 areas, 100 CZ
+hardware = noise-free
+Random (ten layouts)
+Proximity
+Count-based
+Count × length
+Length-standardised
+Homotopic
+Figure 5. Layout rules at 34 areas. Hardware explained share against noise-free explained share for
+the ten random layouts and one layout per rule on the two processors; dashed line, equal hardware and
+noise-free explained share.
+14
+
+
+share was higher than the noise-free explained share (11.3% against 10.6%, and 13.6% against
+12.1%; supplementary table S3), which accounts for the similar hardware and noise-free means
+of this rule in table 3; the explained share is not a monotonic function of hardware noise. The
+difference between the count-based and the proximity layouts was 2.9% (95% CI [2.4, 3.4];
+bootstrap over test subjects and shots). This interval does not include the variation between
+layouts of the same rule. With the four layouts per rule as the sample, three of the four count-based
+layouts had a higher hardware explained share than all four proximity layouts (Mann–Whitney
+test, one-sided p = 0.03; Welch's t-test, two-sided p = 0.05). Most of the difference between
+the count-based and the random layouts was thus already obtained with proximity alone. At
+34 areas, where each rule was represented by one layout, the count-based layout exceeded the
+proximity layout on ibm_berlin (difference 10.6%; 95% CI [9.0, 12.2]) but not on ibm_aachen
+(difference 0.3%; 95% CI [−0.8, 1.4]); this inconsistency is examined in section 3.3.
+Homotopic connections. Functional coupling between corresponding regions of the two hemi-
+spheres is the strongest in the cortex [39], whereas tractography estimates these long callosal
+connections poorly [12]; a count-based layout therefore rarely assigns homotopic pairs to coupled
+qubits. The homotopic layout had the highest explained share in all three configurations and in
+the noise-free results at 200 regions (table 3; figures 4(a) and 5). At 100 regions its hardware
+explained share exceeded that of the best of the four count-based layouts by 2.2% (95% CI [1.3,
+3.1]). The gain was largest at 34 areas, where the 17 homotopic pairs (3% of all pairs) account for
+43% of the sum of squared pairwise correlation coefficients of the rs-fMRI of the test subjects, and
+smallest at 200 regions, where the 78 homotopic pairs account for 5.7%. In the homotopic layouts
+run on hardware, 14 of the 17 homotopic pairs were assigned to coupled qubits on ibm_aachen
+and 16 of the 17 on ibm_berlin at 34 areas, and all 41 at 100 regions.
+Streamline length. The length-standardised layout had a higher explained share than the
+count-based layout at 34 areas and a lower one at 100 and at 200 regions (table 3); length
+standardisation is therefore not considered a general improvement. The count × length layout
+showed no consistent difference from the count-based layout.
+3.3
+Variability of the layout search and number of regions
+A single layout may not be representative of its rule (section 2.8). The coupler share was therefore
+computed from the test subjects for 20 single annealing runs per rule on each patch, and on a grid
+of 200 regions in a second parcellation (section 2.8; table 4; figures 4(b) and 4(c); supplementary
+tables S2 and S4).
+Table 4. Coupler share of the layouts from 20 single annealing runs per rule (section 2.8; mean ± standard
+deviation), computed from the test subjects. Random: 100 000 random assignments. Upper reference: one
+layout obtained with the squared pairwise correlation coefficients of the rs-fMRI of the training subjects
+as the weight wij (best of eight annealing runs of 600 sweeps). The 200 regions of the second parcellation
+were assigned to a grid of 10 × 20 sites with 370 couplers. –, not computed.
+Layout rule
+ibm_aachen
+patch, 34 areas
+ibm_berlin
+patch, 34 areas
+ibm_berlin patch,
+100 regions
+Grid, 200 regions
+Random
+0.06 ± 0.04
+0.09 ± 0.04
+0.030 ± 0.008
+0.019 ± 0.003
+Proximity
+0.14 ± 0.03
+0.15 ± 0.02
+0.099 ± 0.009
+0.087 ± 0.005
+Euclidean proximity
+–
+–
+–
+0.083 ± 0.005
+Count-based
+0.18 ± 0.05
+0.22 ± 0.06
+0.112 ± 0.011
+0.093 ± 0.006
+Count × length
+0.23 ± 0.04
+0.26 ± 0.05
+0.112 ± 0.010
+0.089 ± 0.006
+Length-
+standardised
+0.25 ± 0.04
+0.33 ± 0.05
+0.099 ± 0.013
+0.059 ± 0.006
+Homotopic
+0.40 ± 0.03
+0.49 ± 0.02
+0.175 ± 0.008
+0.097 ± 0.005
+Upper reference
+0.52
+0.61
+0.28
+–
+15
+
+
+For the count-based and the proximity rule the standard deviation across runs was 15–26% of
+the mean at 34 areas, and 6–10% of the mean at 100 and at 200 regions (table 4). At 34 areas, 14
+of the 20 count-based runs on each patch, and 7 (ibm_aachen patch) and 2 (ibm_berlin patch)
+of the 20 proximity runs, yielded a coupler share above the 97.5th percentile of the random
+assignments. One layout per rule, as run on hardware at 34 areas, is therefore not sufficient to
+rank these two rules, which accounts for the inconsistent result at 34 areas in section 3.2. At 100
+and at 200 regions every run of every rule yielded a coupler share above the 97.5th percentile of
+the random assignments. The hardware comparison of the two rules with four layouts per rule
+was for this reason performed at 100 regions.
+At 200 regions the differences between the count-based, the proximity and the homotopic rule
+agreed with those at 100 regions. The mean coupler share of the count-based rule exceeded that
+of the proximity rule (difference 0.007; 95% CI [0.003, 0.010]) and that of Euclidean proximity,
+which uses no tractography (difference 0.011; 95% CI [0.007, 0.014]), and the homotopic rule
+exceeded the count-based rule (difference 0.004; 95% CI [0.0004, 0.008]). The subjects were
+the same at all resolutions; the results at 200 regions therefore test robustness to the choice of
+parcellation and do not constitute an independent sample. At 100 regions the homotopic rule
+attained 63% of the upper reference without the use of rs-fMRI (table 4).
+3.4
+Classical reference models
+The thresholded Gaussian model, which has a parameter for every pair of regions, had an
+explained share of 99% at both resolutions (table 5), in agreement with earlier findings that
+rs-fMRI is close to linear and Gaussian at this scale [40–42] (appendix A). A circuit restricted to
+the couplers of a patch is therefore not expected to describe the binary rs-fMRI patterns better
+than classical models. The quantity of interest in this study is the explained share that such a
+circuit attains with 36–150 coupled pairs, and its dependence on the layout.
+Table 5. Explained share of the classical reference models and noise-free explained share of the circuit with
+the connectome-guided layout, for the test subjects. The pairwise parameters of the Gaussian graphical
+model belong to the coupled pairs of the same layout. Ratio: circuit divided by Gaussian graphical model.
+Configuration
+Thresholded
+Gaussian, all
+pairs
+Gaussian graphical
+model on the
+couplers
+Circuit,
+noise-free
+Ratio
+ibm_aachen patch, 34 areas
+99.2%
+18.9%
+16.5%
+0.87
+ibm_berlin patch, 34 areas
+99.2%
+37.6%
+29.2%
+0.78
+ibm_berlin patch, 100 regions
+98.9%
+21.6%
+15.1%
+0.70
+Under the same restriction to the coupled pairs, the Gaussian graphical model had a higher
+explained share than the circuit in all three configurations (table 5); for the proximity, length-
+standardised and homotopic layouts at 34 areas the ratio of the two explained shares was
+0.81–0.93 (supplementary table S5). The difference follows from remark 2: in the graphical
+model correlations propagate along paths of coupled pairs, whereas a single layer of commuting
+gates produces correlations only between pairs that are coupled or share a neighbour. The
+graphical model therefore quantifies the gain that a second layer of gates, applied after the first
+to a different set of qubit pairs, could provide (section 5). The distribution of the number of
+simultaneously active areas, which depends on interactions of all orders, was not reproduced on
+hardware (appendix D).
+16
+
+
+3.5
+Robustness
+Two preprocessing choices were varied: the activity threshold and global signal regression (table
+6; supplementary table S6).
+Table 6. Robustness to preprocessing. Noise-free explained share for the layouts of the ibm_aachen
+patch at 34 areas, with the circuits trained separately for each condition. Random: range of three random
+layouts. GSR, global signal regression.
+Condition
+Random
+Proximity
+Count-based
+Length-
+standardised
+Homotopic
+Threshold 1.5, GSR
+(main analysis)
+2.7–12.3%
+15.6%
+16.5%
+28.6%
+40.8%
+Threshold 1.0, GSR
+3.7–12.3%
+15.9%
+16.7%
+26.0%
+33.9%
+Threshold 2.0, GSR
+2.1–14.3%
+14.4%
+13.7%
+31.9%
+50.9%
+Threshold 1.5, no GSR
+5.9–8.5%
+11.7%
+12.3%
+11.7%
+16.2%
+The order of the homotopic, the length-standardised and the count-based layout was preserved
+when the threshold was changed from 1.5 to 1.0 or 2.0; at the threshold of 2.0 the count-based
+layout did not exceed the proximity layout (table 6). Global signal regression had a larger effect.
+Without it, a component common to all regions dominates the pairwise correlation coefficients, and
+a small number of couplers between individual pairs of regions cannot represent this component;
+the explained shares of all guided layouts were then lower and closer to those of the random
+layouts. Global signal regression, or another treatment of the global component, is therefore
+regarded as part of the method.
+4
+Discussion
+We have shown on two superconducting processors with different coupling graphs that independent
+prior knowledge about the data can determine the layout of a quantum generative model, and that
+the benefit is large and persists under hardware noise. With circuit shape, gate count, physical
+qubits and noise held identical, assigning brain regions to qubits according to the structural
+connectome yielded an explained share about three to ten times that of random layouts, at 34
+and at 100 qubits, with up to 300 CZ gates and no error mitigation. A comparison of layout
+rules showed that the gain exceeds that obtained from spatial proximity, and results followed
+classical predictions. To our knowledge this is the first hardware study in which prior knowledge
+about the data is tested as a layout rule against noise-matched controls, and the first quantum
+generative model of neuroimaging data.
+Layout as the central design decision. In a single-layer IQP circuit correlations exist
+only between qubits that are coupled or share a neighbour (remark 2); performance therefore
+depends primarily on the pairs of variables that the couplers connect and far less on the values
+of the trained angles. Layout thereby becomes a combinatorial problem that can be solved and
+evaluated before any circuit is trained or run, and it explains the size of the effect that we observe.
+Recent demonstrations of classically trained IQP models report fidelity to the trained distribution
+on natural or compiler-chosen layouts [5–7]. Our controls show that, under otherwise identical
+conditions, the assignment of variables to qubits changes the explained share by up to an order
+of magnitude. Reports of model quality on hardware should therefore state how variables were
+assigned, and wherever the data come with an interaction graph, that graph should inform the
+assignment.
+Contribution of anatomical information. Much of the benefit of the connectome is
+geometric, as expected from the dominant role of distance in both structural and functional
+connectivity [10,36,37]: at 100 regions a layout based on proximity alone achieves most of the gain
+17
+
+
+over random layouts. Streamline counts improve on it, on hardware at 100 regions and classically
+at 200 regions against two definitions of proximity, including one that uses no tractography.
+The most valuable anatomical prior was the set of homotopic connections, which are known to
+exist and to show the strongest functional coupling, but tractography underestimates them [12];
+placing them on couplers yielded the best layouts at every resolution. That homotopic coupling
+is only partly mediated by callosal fibres [43–45] does not diminish its value as a prior. A fixed
+budget of couplers thus offers a simple, model-based means of quantifying how much of the
+functional correlation structure a given set of anatomical connections can reproduce, and it
+identifies the connections whose tractographic weights are least reliable.
+The role of the hardware and the scope of the claims. Sampling from general IQP
+circuits is believed to be classically hard [46], but the circuits used here are sparse and shallow
+and can be simulated classically, as is true of noisy IQP circuits under broad conditions [47,48];
+we claim no computational advantage. The study thereby serves as a benchmark: every hardware
+result has a classical prediction, and agreement between the two (correlation of 0.98 to 0.99 across
+the circuits of every configuration, and 83–90% of the predicted explained share retained by the
+connectome-guided layouts) shows that trained structure is preserved on present devices at 100
+qubits and 300 entangling gates. Success is defined by held-out data from a scientific domain and
+not by fidelity to a simulator, and the control isolates one design decision under identical noise. A
+thresholded Gaussian model with all pairwise couplings describes these data almost completely,
+in agreement with work showing that linear Gaussian models account for rs-fMRI statistics at
+this scale [40,42,49–51], and a classical graphical model on the same couplers provides a classical
+reference for a single layer of gates. The value of the quantum model here lies in the extensions
+that it enables rather than in accuracy on this dataset.
+Limitations. The layout rules other than the count-based rule were first examined after
+the test-subject results were known; the replication at 200 regions used the same subjects in a
+different parcellation. The count-based and the proximity rule were compared with four layouts
+each on hardware, and the other rules with one layout each; the difference between count and
+proximity is therefore established for these layouts and supported, though not precisely bounded,
+for the rules in general. One dataset and one family of parcellations were used; the Schaefer
+atlas is not homotopic by construction, and homotopic pairs were defined by matching labels.
+Results depend on global signal regression. No error mitigation was applied. A routed circuit
+that was run in a preliminary test (appendix C) had a higher hardware explained share than
+the routing-free connectome-guided layout on the same processor (25% against 14.8%); the two
+circuits differ in the number of coupled pairs and in the number of shots, and a comparison under
+matched conditions was not performed.
+5
+Conclusion
+Independent prior knowledge about the data, here the structural connectome, was used to assign
+variables to qubits in a quantum generative model whose circuit structure is fixed by the coupling
+graph of the processor. On two IBM processors, at 34 and 100 qubits and with up to 300 CZ
+gates, connectome-guided layouts yielded an explained share about three to ten times that of
+random layouts under identical noise. Layouts based on streamline counts exceeded layouts based
+on spatial proximity, and the addition of homotopic connections yielded the highest explained
+share. The hardware results agreed with classical predictions, and the ordering of the layout
+rules was reproduced in a second parcellation. The novelty of the work lies in the controlled test
+of data-informed layout on hardware and in the structural properties that explain why layout
+determines the performance of single-layer IQP circuits.
+Three extensions follow directly. First, a second commuting layer with a different pairing,
+or interleaved non-commuting layers, would allow correlations to propagate beyond shared
+18
+
+
+neighbours; the classical reference in section 3.4 suggests that the explained share at 100 regions
+could increase by more than 40% in relative terms, and such circuits leave the regime that is
+trivially simulable, where the question whether classical training remains efficient is open [30].
+Second, the layout principle applies to any scientific data with a known interaction graph, such
+as gene-regulatory networks, protein contacts or sensor networks. Third, in neuroimaging the
+same coupler-budget analysis can be applied to patient groups, to ask whether altered structural
+connectivity predicts which functional couplings are lost, and processors with faster repetition
+and lower readout error should make whole-pattern statistics measurable.
+Acknowledgments
+Acknowledgements. This work was supported by the EU’s Horizon Europe Programme under
+the Grant agreement No. 101136607 (CLARA Project), and was co-funded by the EU from the Op-
+erational Programme Jan Amos Komenský (OP JAK) (project “Center for Artificial Intelligence
+and Quantum Computing in System Brain Research”, reg. no. CZ.02.01.01/00/23_029/0008437).
+This research was supported by the Quantum Innovation Center (QIC) project under the Con-
+sortium Agreement for the Use of Quantum Technology Services No. UO/09/007/2025. M.N.
+was supported by the Czech Science Foundation (grant No. 25-18359M).
+Data were provided [in part] by the Human Connectome Project, WU-Minn Consortium
+(Principal Investigators: David Van Essen and Kamil Ugurbil; 1U54MH091657) funded by the 16
+NIH Institutes and Centers that support the NIH Blueprint for Neuroscience Research; and by
+the McDonnell Center for Systems Neuroscience at Washington University.
+Use of AI tools. Claude (Anthropic) was used for English language editing and coding
+assistance. The author takes full responsibility for the content.
+Competing interests. None declared.
+Data availability statement
+Data. The parcellated BOLD time series and structural connectomes are available from EBRAINS
+(doi:10.25493/F9DP-WCQ and doi:10.25493/NVS8-XS5) under the terms of the HCP data use
+agreement. Raw measurement outcomes of all hardware jobs (one file of bit strings per circuit),
+calibration measurements, job identifiers, trained angles, physical-qubit assignments and classical
+predictions are in the code repository.
+Code. All code and result tables are available at github.com/NemyLab/connectome-born-
+machine and are archived on Zenodo (version 1.0.2, doi: 10.5281/zenodo.24788801).
+Ethical statement
+This study used open-access data from the Human Connectome Project (HCP), WU-Minn
+Consortium, in the processed form of parcellation-based connectomes and regional BOLD signals
+released on EBRAINS (Domhof et al., 2021; doi:10.25493/NVS8-XS5; doi:10.25493/F9DP-WCQ).
+The original data collection was approved by the Washington University Institutional Review
+Board, and all participants provided written informed consent. The data were used in accordance
+with the WU-Minn HCP Open Access Data Use Terms. No new data were collected from human
+participants, and no additional ethical approval was required for this secondary analysis.
+19
+
+
+Author contributions
+Milan Nemy: Conceptualization, Methodology, Investigation, Formal analysis, Writing – original
+draft, Writing – review & editing.
+20
+
+
+Appendix A. Rs-fMRI co-activation is close to Gaussian
+We tested whether binarised rs-fMRI contains statistical structure beyond that of a Gaussian
+process with the same covariance. Surrogate data were generated for every run by multivariate
+phase randomisation with amplitude adjustment, which preserves the marginal distributions
+of the regional signals and, approximately, their covariance and power spectra. Five binary
+representations were compared on the 20 pilot subjects with four statistics of the number K of
+simultaneously active regions (skewness, kurtosis, upper tail) and of triple co-activations. No
+representation departed from the Gaussian null in more than one statistic. The single consistent
+departure was in the sparse representations: volumes in which the number K of active regions
+was at or above the 99th percentile of K in the surrogate signals of the same subject (the upper
+tail of K) were more frequent in rs-fMRI than in the surrogate signals.
+This departure was tested on the 180 subjects not used in the pilot, at 100 regions (table A1).
+Table A1. Proportion of volumes in the upper tail of K in rs-fMRI and in the surrogate signals for
+three activity thresholds (180 subjects, 100 regions), with the difference and its 95% CI, the proportion of
+subjects with a positive difference, and the ratio of the variance of K in rs-fMRI to that in the surrogate
+signals.
+Activity
+threshold
+Upper tail of
+K, data
+Surrogates
+Difference (95% CI)
+Subjects with
+positive
+difference
+Variance of K,
+data /
+surrogates
+z > 0
+1.19%
+1.04%
+0.15 [0.11, 0.18]%
+72%
+1.04
+z > 1.0
+1.18%
+1.02%
+0.16 [0.09, 0.23]%
+58%
+1.08
+z > 1.5
+1.30%
+1.02%
+0.29 [0.22, 0.35]%
+73%
+1.12
+The excess persisted after removal of the 5% of volumes with the largest volume-to-volume
+signal change in each run and of the volume following each of them, a proxy for head motion
+(0.35% against 0.38% with all volumes, in an analysis in which the surrogate signals were generated
+before global signal regression), and was unrelated across subjects to the mean signal change
+(correlation −0.14).
+The effect is small, about three additional volumes in a thousand. It is largely reproduced
+when a thresholded Gaussian model is fitted directly to the activity rates and pairwise correlation
+coefficients of the binary data of the training subjects: for the 60 test subjects the variance of K
+is 16.79 in the data and 16.78 in the model, the excess kurtosis is 1.10 in the data and 0.94 in
+the model, and joint activations of three and four regions are reproduced to within sampling
+error. Pairwise statistics are therefore an adequate target for these data, and the thresholded
+Gaussian on all pairs is the appropriate classical reference (99% explained share).
+Appendix B. Structural properties of single-layer IQP circuits
+Notation as in section 2.3. For a set a of measured qubits, the expectation of Za is the average
+over uniformly random signs sk = ±1 of the product over i ∈a of cos (2θi + 2 P
+k/∈a Θiksk). The
+identity follows by inserting the Hadamard layers, which turn Za into Xa, and noting that Xa
+commutes with every term of D that touches an even number of qubits of a and anticommutes
+with the others [2,4].
+Remark 1. For a = {i, j} the term ΘijZiZj touches two qubits of a and drops out; hence
+⟨ZiZj⟩does not depend on Θij. For a = {i} the same term appears inside the cosine. If i
+and j share no neighbour, the sign variables entering the two factors of ⟨ZiZj⟩are disjoint,
+hence ⟨ZiZj⟩= aiaj with ai = cos 2θi
+Q
+k̸=j cos 2Θik, the mean of qubit i in the absence of the
+gate. Averaging over sj gives ⟨Zi⟩= ai cos 2Θij, and likewise for j. The connected correlation
+21
+
+
+is therefore aiaj
+ 1 −cos2 2Θij
+ = aiaj sin2 2Θij. It vanishes when either marginal is balanced
+(a = 0) and is positive when both qubits are biased in the same direction. The result was verified
+against exact state-vector simulation.
+Remark 2. If i and j are not coupled and share no neighbour, the two factors of ⟨ZiZj⟩depend
+on disjoint sets of sign variables and the same sets as ⟨Zi⟩and ⟨Zj⟩, hence ⟨ZiZj⟩= ⟨Zi⟩⟨Zj⟩
+exactly.
+Remark 3. With H unmeasured qubits coupled to measured ones and no gates among measured
+qubits, conditioning on the signs of the unmeasured qubits leaves a product of single-qubit factors
+on the measured register. The output distribution is the equal-weight mixture over the 2H sign
+patterns of product distributions (see also [32,33]).
+Appendix C. Design choices
+Sparse events and gates between measured qubits. By remark 1 a gate between two
+regions creates a correlation in proportion to the imbalance of their marginals. We compared,
+in simulation on the 100 regions with gates on the strongest 5% of structural connections, a
+balanced representation (active when above the run mean) and the event representation (active
+when z > 1.5). Both showed a clear advantage of anatomical over rewired connections (event
+representation: noise-free explained share of 21.2% against 4.5–7.3% for ten degree-preserving
+rewirings and 16.0–17.4% for ten length-matched controls). The event representation was chosen
+because gates between measured qubits alone then reach the performance of circuits that also
+contain one unmeasured qubit per connection; one qubit per region therefore suffices.
+Unmeasured qubits. One unmeasured qubit per connection, coupled to its two regions,
+gave a noise-free explained share of 2–3% at 100 regions and 5–7% at 34 areas, far below that of
+gates between measured qubits, and provided no further gain when combined with them. Such a
+qubit is active half of the time and cannot generate rare joint events. Four unmeasured qubits
+coupled to all regions raised the explained share at 100 regions to 60% in simulation; this design
+requires 400 long-range gates. The explained shares in this and in the preceding paragraph were
+computed from covariances (section 2.7) and from 200 000 random bit strings.
+Routing. A 34-area circuit with gates on the strongest connections (at most six per area,
+101 gates) has a noise-free explained share of 58%. Compiled to ibm_aachen it has 659 CZ
+gates; each qubit takes part in about 40 of them. On hardware, with 20 000 shots, regions were
+active 22% of the time instead of 6.8%, the pairwise covariances computed from the hardware
+bit strings had a correlation of 0.64 with those of the noise-free prediction, and the hardware
+explained share was 25%. A control circuit with the gates moved to other area pairs (751 CZ
+gates), with a noise-free explained share of 15%, reached 2%; the ordering of the two circuits was
+thus preserved, although the explained share was more than halved. The routing-free circuits
+on the same processor have nine times fewer entangling gates. In a compilation test without
+execution, a 100-region circuit with gates on 150 region pairs required about 1 050 CZ gates.
+Gate set. The same circuit run with native fractional RZZ gates, which cannot be combined
+with gate twirling, had 595 two-qubit gates and a correlation with the noise-free prediction of
+0.14 (computed from the pairwise covariances). All reported experiments use CZ gates with Pauli
+twirling.
+Repetition delay. On ibm_berlin a delay of 1 ms between shots instead of the default 4 ms
+raised the probability of reading an excited qubit as 0 from 2.8% to 6.8%. The default was kept.
+22
+
+
+Appendix D. Whole-pattern statistics
+The explained share is based on pairwise correlation coefficients. The distribution of the number
+K of simultaneously active areas, which depends on interactions of all orders, was examined at
+34 areas for the count-based layout on ibm_aachen. Without noise, the total-variation distance
+between the distribution of K of the circuit and that of the rs-fMRI of the test subjects was 0.066,
+compared with 0.115 for a model of independent areas (table D1). In the hardware bit strings
+the distribution was dominated by the excess activity produced by hardware noise (mean K
+3.07, against 2.31 in the rs-fMRI of the test subjects), and the distance was 0.187. Whole-pattern
+statistics were therefore not reproduced on hardware with circuits of this size without error
+mitigation.
+Table D1. Distribution of the number K of simultaneously active areas at 34 areas (ibm_aachen patch):
+mean, variance, proportion of volumes or bit strings with K of 8 or more, and total-variation distance of
+the distribution of K from that of the rs-fMRI of the test subjects.
+Source
+Mean K
+Variance
+P(K ≥8)
+Distance of P(K)
+from rs-fMRI of
+the test subjects
+rs-fMRI of the test subjects
+2.31
+3.31
+1.08%
+0
+Thresholded Gaussian, all pairs
+2.35
+3.33
+1.11%
+0.009
+Count-based circuit, noise-free prediction
+2.29
+2.56
+0.42%
+0.066
+Gaussian graphical model, same couplers
+2.35
+2.69
+0.57%
+0.063
+Independent areas
+2.35
+2.19
+0.19%
+0.115
+Count-based circuit, hardware
+(ibm_aachen)
+3.07
+3.38
+1.73%
+0.187
+The samples of the classical models (thresholded Gaussian, Gaussian graphical model, inde-
+pendent areas) include the measured readout error of ibm_aachen; the noise-free prediction of
+the circuit does not include it and was obtained from 200 000 samples of a matrix-product-state
+simulation of the circuit.
+Supplementary material
+Supplementary tables S1 to S6 are provided in a separate file. S1: outcome without normalisation
+and with readout correction. S2: coupler shares of random assignments, p-values and variability
+over single annealing runs. S3: every circuit of every configuration (physical qubits, gate count,
+shots, readout error, activity, hardware and noise-free explained share, correlation with the noise-
+free prediction). S4: replication at 200 regions (annealing runs, comparisons, trained circuits). S5:
+classical graphical model on the same couplers for the count-based, proximity, length-standardised
+and homotopic layouts at 34 areas and for the connectome-guided layout at 100 regions. S6:
+sensitivity to threshold and global signal regression. All exist as CSV files in the repository.
+References
+[1] Coyle B, Mills D, Danos V and Kashefi E 2020 The Born supremacy: quantum advantage and
+training of an Ising Born machine npj Quantum Inf. 6 60 (doi: 10.1038/s41534-020-00288-9)
+[2] Van den Nest M 2011 Simulating quantum computers with probabilistic methods Quantum
+Inf. Comput. 11 784–812 (doi: 10.26421/QIC11.9-10-5)
+23
+
+
+[3] Kasture S, Kyriienko O and Elfving VE 2023 Protocols for classically training quantum
+generative models on probability distributions Phys. Rev. A 108 042406 (doi: 10.1103/Phys-
+RevA.108.042406)
+[4] Recio-Armengol E, Ahmed S and Bowles J 2025 Train on classical, deploy on quantum:
+scaling generative quantum machine learning to a thousand qubits arXiv:2503.02934
+[5] Balló-Gimbernat O, Arroyo-Sánchez M, García-Molina P, Garriga A and Vilariño F 2026
+Shallow instantaneous quantum polynomial-time circuits for generative modeling on noisy
+intermediate-scale quantum hardware Phys. Rev. A 113 042617 (doi: 10.1103/jcdk-q3xc)
+[6] Slim J, Monaco S, Rehm F, Krücker D and Borras K 2026 An IQP Born machine for
+calorimeter image generation at 64 qubits with compiled-IQP deployment arXiv:2605.27735
+[7] Ryu J-Y, Song W, Bae K, Lee W and Sohn I 2026 Deployment of large IQP circuit Born
+machines on qubit-limited hardware using noise injection arXiv:2609.35163
+[8] Bakó B, Nagy DTR, Hága P, Kallus Z and Zimborás Z 2026 Problem-informed graphical quan-
+tum generative learning Quantum Sci. Technol. 11 035012 (doi: 10.1088/2058-9565/ae73b0)
+[9] Makarski M, Kato J, Sato Y and Yamamoto N 2025 Circuit design based on feature similarity
+for quantum generative modeling arXiv:2503.11983
+[10] Honey CJ, Sporns O, Cammoun L, Gigandet X, Thiran JP, Meuli R and Hagmann P 2009
+Predicting human resting-state functional connectivity from structural connectivity Proc.
+Natl Acad. Sci. USA 106 2035–2040 (doi: 10.1073/pnas.0811168106)
+[11] Goñi J, van den Heuvel MP, Avena-Koenigsberger A, Velez de Mendizabal N, Betzel RF,
+Griffa A, Hagmann P, Corominas-Murtra B, Thiran JP and Sporns O 2014 Resting-brain
+functional connectivity predicted by analytic measures of network communication Proc. Natl
+Acad. Sci. USA 111 833–838 (doi: 10.1073/pnas.1315529111)
+[12] Messé A, Rudrauf D, Benali H and Marrelec G 2014 Relating structure and function in the
+human brain: relative contributions of anatomy, stationary dynamics, and non-stationarities
+PLoS Comput. Biol. 10 e1003530 (doi: 10.1371/journal.pcbi.1003530)
+[13] Suárez LE, Markello RD, Betzel RF and Mišić B 2020 Linking structure and function in
+macroscale brain networks Trends Cogn. Sci. 24 302–315 (doi: 10.1016/j.tics.2020.01.008)
+[14] Jones DK, Knösche TR and Turner R 2013 White matter integrity, fiber count, and
+other fallacies: the do's and don'ts of diffusion MRI NeuroImage 73 239–254 (doi:
+10.1016/j.neuroimage.2012.06.081)
+[15] Maier-Hein KH et al 2017 The challenge of mapping the human connectome based on
+diffusion tractography Nat. Commun. 8 1349 (doi: 10.1038/s41467-017-01285-x)
+[16] Watanabe T, Hirose S, Wada H, Imai Y, Machida T, Shirouzu I, Konishi S, Miyashita Y
+and Masuda N 2013 A pairwise maximum entropy model accurately describes resting-state
+human brain networks Nat. Commun. 4 1370 (doi: 10.1038/ncomms2388)
+[17] Ezaki T, Watanabe T, Ohzeki M and Masuda N 2017 Energy landscape analysis of neu-
+roimaging data Phil. Trans. R. Soc. A 375 20160287 (doi: 10.1098/rsta.2016.0287)
+[18] Tagliazucchi E, Balenzuela P, Fraiman D and Chialvo DR 2012 Criticality in large-scale
+brain fMRI dynamics unveiled by a novel point process analysis Front. Physiol. 3 15 (doi:
+10.3389/fphys.2012.00015)
+24
+
+
+[19] Liu X and Duyn JH 2013 Time-varying functional network information extracted from brief
+instances of spontaneous brain activity Proc. Natl Acad. Sci. USA 110 4392–4397 (doi:
+10.1073/pnas.1216856110)
+[20] Van Essen DC, Smith SM, Barch DM, Behrens TEJ, Yacoub E and Ugurbil K (WU-
+Minn HCP Consortium) 2013 The WU-Minn Human Connectome Project: an overview
+NeuroImage 80 62–79 (doi: 10.1016/j.neuroimage.2013.05.041)
+[21] Domhof JWM, Jung K, Eickhoff SB and Popovych OV 2022 Parcellation-based resting-state
+blood-oxygen-level-dependent (BOLD) signals of a healthy cohort (v1.0) (EBRAINS) (doi:
+10.25493/F9DP-WCQ)
+[22] Domhof JWM, Jung K, Eickhoff SB and Popovych OV 2022 Parcellation-based structural
+and resting-state functional brain connectomes of a healthy cohort (v1.1) (EBRAINS) (doi:
+10.25493/NVS8-XS5)
+[23] Domhof JWM, Jung K, Eickhoff SB and Popovych OV 2021 Parcellation-induced variation
+of empirical and simulated brain connectomes at group and subject levels Netw. Neurosci. 5
+798–830 (doi: 10.1162/netn_a_00202)
+[24] Glasser MF et al
+(WU-Minn HCP Consortium) 2013 The minimal preprocess-
+ing pipelines for the Human Connectome Project NeuroImage 80 105–124 (doi:
+10.1016/j.neuroimage.2013.04.127)
+[25] Salimi-Khorshidi G, Douaud G, Beckmann CF, Glasser MF, Griffanti L and Smith
+SM 2014 Automatic denoising of functional MRI data: combining independent com-
+ponent analysis and hierarchical fusion of classifiers NeuroImage 90 449–468 (doi:
+10.1016/j.neuroimage.2013.11.046)
+[26] Schaefer A, Kong R, Gordon EM, Laumann TO, Zuo X-N, Holmes AJ, Eickhoff SB and Yeo
+BTT 2018 Local-global parcellation of the human cerebral cortex from intrinsic functional
+connectivity MRI Cereb. Cortex 28 3095–3114 (doi: 10.1093/cercor/bhx179)
+[27] Yeo BTT et al 2011 The organization of the human cerebral cortex estimated by intrinsic
+functional connectivity J. Neurophysiol. 106 1125–1165 (doi: 10.1152/jn.00338.2011)
+[28] Prichard D and Theiler J 1994 Generating surrogate data for time series with several simulta-
+neously measured variables Phys. Rev. Lett. 73 951–954 (doi: 10.1103/PhysRevLett.73.951)
+[29] Schreiber T and Schmitz A 2000 Surrogate time series Physica D 142 346–382 (doi:
+10.1016/S0167-2789(00)00043-9)
+[30] Herrero-Gonzalez M, Coyle B, McDowall K, Grassie R, Beentjes S, Khamseh A and Kashefi
+E 2025 The Born Ultimatum: conditions for classical surrogation of quantum generative
+models with correlators arXiv:2511.01845
+[31] Wang Z, Hadfield S, Jiang Z and Rieffel EG 2018 Quantum approximate optimization
+algorithm for MaxCut: a fermionic view Phys. Rev. A 97 022304 (doi: 10.1103/Phys-
+RevA.97.022304)
+[32] Kurkin A, Shen K, Pielawa S, Wang H and Dunjko V 2025 Note on the universality
+of parameterized IQP circuits with hidden units for generating probability distributions
+arXiv:2504.05997
+[33] Lee Y and Kim H 2026 Trainability and mode separation of mixed IQP-QCBMs
+arXiv:2607.27883
+25
+
+
+[34] Wallman JJ and Emerson J 2016 Noise tailoring for scalable quantum computation via
+randomized compiling Phys. Rev. A 94 052325 (doi: 10.1103/PhysRevA.94.052325)
+[35] Macke JH, Berens P, Ecker AS, Tolias AS and Bethge M 2009 Generating spike trains with
+specified correlation coefficients Neural Comput. 21 397–423 (doi: 10.1162/neco.2008.02-08-
+713)
+[36] Roberts JA, Perry A, Lord AR, Roberts G, Mitchell PB, Smith RE, Calamante F and
+Breakspear M 2016 The contribution of geometry to the human connectome NeuroImage
+124 379–393 (doi: 10.1016/j.neuroimage.2015.09.009)
+[37] Shinn M et al 2023 Functional brain networks reflect spatial and temporal autocorrelation
+Nat. Neurosci. 26 867–878 (doi: 10.1038/s41593-023-01299-3)
+[38] Pang JC, Aquino KM, Oldehinkel M, Robinson PA, Fulcher BD, Breakspear M and For-
+nito A 2023 Geometric constraints on human brain function Nature 618 566–574 (doi:
+10.1038/s41586-023-06098-1)
+[39] Stark DE et al 2008 Regional variation in interhemispheric coordination of intrinsic hemody-
+namic fluctuations J. Neurosci. 28 13754–13764 (doi: 10.1523/JNEUROSCI.4544-08.2008)
+[40] Hlinka J, Paluš M, Vejmelka M, Mantini D and Corbetta M 2011 Functional connectiv-
+ity in resting-state fMRI: is linear correlation sufficient? NeuroImage 54 2218–2225 (doi:
+10.1016/j.neuroimage.2010.08.042)
+[41] Liégeois R, Laumann TO, Snyder AZ, Zhou J and Yeo BTT 2017 Interpreting temporal
+fluctuations in resting-state functional connectivity MRI NeuroImage 163 437–455 (doi:
+10.1016/j.neuroimage.2017.09.012)
+[42] Nozari E, Bertolero MA, Stiso J, Caciagli L, Cornblath EJ, He X, Mahadevan AS, Pappas
+GJ and Bassett DS 2024 Macroscopic resting-state brain dynamics are best described by
+linear models Nat. Biomed. Eng. 8 68–84 (doi: 10.1038/s41551-023-01117-y)
+[43] Tyszka JM, Kennedy DP, Adolphs R and Paul LK 2011 Intact bilateral resting-state
+networks in the absence of the corpus callosum J. Neurosci. 31 15154–15162 (doi:
+10.1523/JNEUROSCI.1453-11.2011)
+[44] Roland JL, Snyder AZ, Hacker CD, Mitra A, Shimony JS, Limbrick DD, Raichle ME,
+Smyth MD and Leuthardt EC 2017 On the role of the corpus callosum in interhemi-
+spheric functional connectivity in humans Proc. Natl Acad. Sci. USA 114 13278–13283 (doi:
+10.1073/pnas.1707050114)
+[45] Mollink J, Smith SM, Elliott LT, Kleinnijenhuis M, Hiemstra M, Alfaro-Almagro F, Marchini
+J, van Cappellen van Walsum A-M, Jbabdi S and Miller KL 2019 The spatial correspondence
+and genetic influence of interhemispheric connectivity with white matter microstructure
+Nat. Neurosci. 22 809–819 (doi: 10.1038/s41593-019-0379-2)
+[46] Bremner MJ, Montanaro A and Shepherd DJ 2016 Average-case complexity versus approxi-
+mate simulation of commuting quantum computations Phys. Rev. Lett. 117 080501 (doi:
+10.1103/PhysRevLett.117.080501)
+[47] Bremner MJ, Montanaro A and Shepherd DJ 2017 Achieving quantum supremacy with sparse
+and noisy commuting quantum computations Quantum 1 8 (doi: 10.22331/q-2017-04-25-8)
+[48] Rajakumar J, Watson JD and Liu Y-K 2025 Polynomial-time classical simulation of noisy IQP
+circuits with constant depth Proc. 2025 Annual ACM-SIAM Symp. on Discrete Algorithms
+(SODA) (doi: 10.1137/1.9781611978322.30)
+26
+
+
+[49] Novelli L and Razi A 2022 A mathematical perspective on edge-centric brain functional
+connectivity Nat. Commun. 13 2693 (doi: 10.1038/s41467-022-29775-7)
+[50] Ladwig Z, Seitzman BA, Dworetsky A, Yu Y, Adeyemo B, Smith DM, Petersen SE and
+Gratton C 2022 BOLD cofluctuation 'events' are predicted from static functional connectivity
+NeuroImage 260 119476 (doi: 10.1016/j.neuroimage.2022.119476)
+[51] Matsui T, Pham TQ, Jimura K and Chikazoe J 2022 On co-activation pattern
+analysis and non-stationarity of resting brain activity NeuroImage 249 118904 (doi:
+10.1016/j.neuroimage.2022.118904)
+27

@@ -1,0 +1,1560 @@
+IEEE TRANSACTIONS ON MEDICAL IMAGING
+1
+BrainGraphFormer: Anatomy-Aware
+Image-to-Graph Prediction of Brain Connectivity
+from T1-weighted MRI
+Amir Aghdam, Nikolaos Mouchtouris, Kevin Hines, Mahdi Alizadeh
+Abstract— The structural connectome (SC) is a graph
+of white-matter connections between atlas-defined brain
+regions. It is altered across neurological and psychiatric
+disorders, making it a promising biomarker. Diffusion MRI
+(dMRI) with tractography is the only non-invasive way to
+estimate the SC in vivo, yet dMRI is prone to motion and
+acquisition artifacts and often omitted from routine clinical
+protocols. T1-weighted (T1w) MRI is acquired almost univer-
+sally. Connectome analysis therefore remains inaccessible
+to many clinical cohorts. Existing approaches reconstruct
+diffusion signals or streamlines before forming a connec-
+tome, and none flags the connections that the image cannot
+resolve. We propose T1w-to-SC prediction, the novel task
+of inferring an individual’s SC from a single T1w image,
+and introduce BrainGraphFormer (BGF), an anatomy-aware
+image-to-graph transformer. For each brain region, BGF as-
+signs an atlas-derived query token that carries anatomical
+priors and restricts its attention to the region’s territory. A
+bilinear decoder predicts each connection from two region
+embeddings, and an evidential head estimates the uncer-
+tainty of every connection. We evaluate BGF on 1,040 sub-
+jects of the publicly available Human Connectome Project
+with paired T1w and dMRI across three widely used atlases:
+Desikan–Killiany (84 regions), AAL3 (166), and Schaefer
+(400). BGF outperforms matched baselines on all atlases,
+improving the across-subject correlation between predicted
+and tractography-derived edge weights by up to 93%. Its
+predicted connectomes correctly identify 84% of held-out
+subjects on AAL3, whereas the strongest baseline identifies
+3.8%. Withholding the most uncertain half of the edges
+reduces the error by 20.5% without ground truth.
+Index
+Terms— Diffusion
+MRI,
+evidential
+deep
+learn-
+ing, image-to-graph learning, structural connectome, T1-
+weighted MRI, vision transformer.
+I. INTRODUCTION
+The human brain is organized as a network of regions
+linked by white-matter pathways. The structural connectome
+(SC) represents this organization as a weighted graph, whose
+nodes are regions of interest defined by a brain atlas [1]–[5]
+and whose edges, the connections between pairs of regions,
+are weighted by streamline-based connectivity [6]. Network
+analysis of the SC has become a standard approach in neu-
+roscience. Alterations of the SC accompany a broad range of
+This study was supported by the National Institutes of Health (NIH)
+under Grant 5R01NS134987.
+The authors are with the Department of Neurological Surgery,
+Thomas Jefferson University, Philadelphia, PA 19107 USA (e-mail:
+amir.aghdam@jefferson.edu;
+nikolaos.mouchtouris@jefferson.edu;
+kevin.hines@jefferson.edu; mahdi.alizadeh@jefferson.edu).
+T1-weighted MRI ours
+single 3D volume
+BrainGraphFormer
+predicted SC
+✓in nearly every MRI protocol      ✓fast to acquire
+Diffusion MRI in vivo reference
+4D diffusion series
+Tractography
+pipeline
+reference SC
+✕often omitted in clinical practice      ✕hours of processing
+connection strength
+low
+high predicted uncertainty
+Fig. 1. T1w-to-SC prediction. Top: BrainGraphFormer (BGF) maps a
+single T1w volume to a weighted graph over atlas regions, with an
+uncertainty estimate on every edge. Bottom: diffusion MRI with tractog-
+raphy, the only non-invasive method for mapping the SC in vivo and the
+reference wherever it is available.
+neurological and psychiatric disorders [7]. In neurodegener-
+ative disease, network spread models, in which pathological
+proteins and atrophy propagate along SC connections, explain
+the progression of disease [8], [9], and SC topology changes
+systematically across the lifespan [10]. The individual SC
+is therefore a promising source of biomarkers for disease
+detection, progression, and severity.
+Diffusion MRI (dMRI) combined with tractography is cur-
+rently the only non-invasive method for mapping the SC
+in vivo [11]. Tractography is itself an imperfect estimator:
+comparisons with tracer data reveal both spurious and missed
+connections [12], [13]. A more immediate limitation, however,
+is availability. Many routine clinical protocols omit dMRI,
+and its acquisition varies across sites and scanners [14]. In
+a survey of 193 European dementia centres, every centre
+acquired T1-weighted (T1w) images, whereas only about one
+in eight acquired diffusion imaging, with scan time cited as
+the most common reason [15]. Even when dMRI is acquired,
+head motion can bias the resulting connectivity estimates [16].
+As a result, many clinical cohorts and research archives lack
+the data that SC analysis requires.
+T1w imaging, in contrast, anchors nearly every brain MRI
+arXiv:2612.11648v1  [cs.CV]  7 Dec 2026
+
+
+2
+IEEE TRANSACTIONS ON MEDICAL IMAGING
+protocol, and large initiatives have pooled T1w scans from
+more than one hundred studies [17]. Brain morphology and
+white-matter connectivity are also related: morphometric co-
+variation between regions partly coincides with diffusion-
+derived connections [18]. This asymmetry in availability, to-
+gether with the partial link between anatomy and connectivity,
+raises the question of whether an individual’s SC can be
+inferred from a T1w image alone. We refer to this task
+as T1w-to-SC prediction (Fig. 1). Such a predictor would
+extend connectome analysis to cohorts in which dMRI was
+never acquired or cannot be used. Where dMRI is available,
+tractography remains the reference.
+Existing approaches are inadequate for T1w-to-SC predic-
+tion. The closest line of work infers tractography from a
+T1w image, propagating or sampling streamlines and aggre-
+gating them into a connectome after tracking [19], [20]. This
+formulation has two limitations. First, the training objective
+targets local fiber orientations or streamline geometry, so
+the connectivity between regions is never optimized directly.
+Second, small orientation errors can accumulate along each
+propagated streamline. Because a connection is determined
+by the regions in which a streamline terminates, these local
+errors translate into errors in connectivity. Cross-modal mod-
+els, which map one brain network to another, still require
+a connectome or a dMRI acquisition at test time [21]–[23].
+The evaluation of predicted connectomes raises a further
+concern. Prior work commonly scores predicted connectomes
+by the correlation between the predicted and reference ma-
+trices of each subject. Because the SC is largely shared
+across individuals, a population-average connectome already
+scores highly under this criterion (Sec. IV-D). A model can
+therefore score well while capturing no individual differences.
+Moreover, no existing approach estimates the uncertainty of
+individual predicted connections. Deep networks are often
+overconfident, even when their outputs are wrong [24], and
+a prediction without a measure of uncertainty cannot safely
+inform a clinical decision [25]. We therefore argue that the
+SC is a graph over predefined anatomical regions and should
+be predicted as one: directly, at the level of its edges, and with
+an estimate of the uncertainty of each edge.
+Predicting the individual SC from a T1w image raises four
+challenges that generic image-to-graph models do not address.
+• C1: Population dominance. The SC is largely shared
+across individuals, and inter-subject variation is small rel-
+ative to this common structure. A regression objective can
+therefore collapse toward the population mean, reaching a
+low error while leaving individual differences unlearned.
+• C2: Predefined anatomical nodes. An atlas fixes the
+nodes of the SC, and each node corresponds to the same
+anatomical region in every subject. Image-to-graph trans-
+formers, in contrast, discover nodes through anonymous
+learned queries [26], [27]. Such a model neither knows
+which region each query represents nor where in the
+image to look for its evidence.
+• C3: Region-specific evidence. The strength of a con-
+nection depends on the morphology of the two regions
+it links. Unrestricted attention pools evidence from the
+entire brain, which dilutes the signal of small regions at
+fine parcellations.
+• C4: Partial observability. A T1w image carries only
+part of the information that determines the SC [18], and,
+as noted above, the tractography targets are themselves
+noisy. A point estimate conceals both limits and reports
+uncertain connections with the same confidence as well-
+determined ones.
+To address these challenges, we propose BrainGraphFormer
+(BGF), an anatomy-aware transformer that maps a single T1w
+image directly to the individual SC, with an uncertainty esti-
+mate on every edge. A frozen 3D foundation model, pretrained
+with self-supervision on large-scale medical volumes, supplies
+the visual features [28], and BGF is compatible with other
+3D encoders [29]–[31]. Anatomical region queries assign
+one persistent query token to each atlas region and encode
+its identity, hemisphere, centroid, and volume (C2). Atlas-
+masked cross-attention restricts each region query to the
+image tokens within that region’s territory in the subject’s
+registered atlas, while the queries exchange information freely
+through self-attention (C3). A bilinear decoder then scores
+every pair of region embeddings, which yields a symmetric
+graph by construction. An evidential uncertainty head [32]
+propagates node-level uncertainty to every edge and produces
+an uncertainty score for each edge; we examine its parame-
+terized aleatoric and epistemic components and test whether
+the total uncertainty ranks errors for selective prediction (C4).
+Finally, an edge-population objective aligns the predictions of
+each edge with the ground truth across subjects and preserves
+inter-subject variance (C1).
+Our main contributions are as follows.
+1) Task. We formulate T1w-to-SC prediction as the direct
+regression of an individual weighted SC from a single
+T1w image. To the best of our knowledge, this is the first
+method to predict the individual SC as a graph from a
+T1w image alone with per-edge uncertainty.
+2) Model. We propose BGF, an anatomy-aware image-
+to-graph transformer that combines anatomical region
+queries, atlas-masked cross-attention, and a bilinear edge
+decoder, trained with an edge-population objective that
+preserves inter-subject variation, and an evidential head
+whose per-edge uncertainty enables abstention that re-
+duces prediction error without access to ground truth.
+3) Benchmark. We establish a benchmark on the Human
+Connectome Project with three atlases of increasing
+granularity (84 to 400 regions), matched baselines, and
+metrics that target individual differences, and we evalu-
+ate prediction accuracy, subject identifiability, network
+topology, and uncertainty. The code and evaluation
+protocol will be released upon acceptance.
+II. RELATED WORK
+A. Cross-Modal Prediction of Brain Connectivity
+Several lines of work infer connectivity-related quantities
+from modalities other than diffusion MRI. Generative models
+synthesize diffusion-weighted images (DWIs) from structural
+scans, most recently multi-shell DWIs from T1w and T2w
+images [33], but the synthesized DWIs must still undergo
+
+
+AGHDAM ET AL.: BRAINGRAPHFORMER
+3
+Training targets
+diffusion MRI, used only for training
+BrainGraphFormer
+inference from a single T1w image
+Diffusion MRI
+Fiber orientations
+Tractography
+Streamline weighting
+Regional aggregation
+Ground-truth SC
+T1w MRI
+3D pretrained
+backbone
+…
+image tokens
+Transformer
+encoder
+…
+contextualized
+tokens
+Registered atlas
+identity
+hemisphere
+centroid
+volume
+1
+2
+3
+4 … N
+r0
+region + relation tokens
+Transformer
+decoder
+Bilinear edge
+decoder
+Evidential
+uncertainty head
+Predicted SC γij
+Uncertainty σij2
+ℒ
+frozen
+trainable
+data flow
+supervision (training)
+anatomical encoding
+Atlas-masked cross-attention in the decoder
+1
+2
+3
+4
+r0
+image tokens
+attended
+masked
+Training objective
+ℒ= ℒnll + λcorrℒcorr + λvarℒvar
+ℒnll
+heteroscedastic likelihood
+ℒcorr
+across-subject correlation
+ℒvar
+across-subject variance floor
+Fig. 2. Overview of BrainGraphFormer (BGF). Top: ground-truth connectomes are reconstructed from diffusion MRI by fiber-orientation estimation,
+tractography, and streamline weighting, then aggregated over the atlas regions; this branch supervises training only. Bottom: a frozen, pretrained 3D
+backbone converts a single T1w image into visual tokens, which a transformer encoder contextualizes. The anatomical positional encoding embeds
+the identity, hemisphere, centroid, and volume of each region in the registered atlas into one query per region, complemented by a global relation
+token. In the decoder, the queries attend to one another without restriction, whereas atlas-masked cross-attention confines each query to the visual
+tokens of its region and lets the relation token attend to all of them (inset). A bilinear edge decoder scores every pair of regions, and the evidential
+uncertainty head propagates node-level variances to each edge.
+tractography to yield a connectome. T1w-conditioned trac-
+tography models propagate or sample streamlines [19], [20]
+and obtain the connectome only after aggregating them over
+an atlas. Graph-translation networks map one brain network
+to another across modalities or resolutions [21]–[23], and
+therefore require a connectome at test time. BGF differs from
+these approaches by regressing the weighted SC directly from
+a single T1w image, with an uncertainty estimate for every
+edge.
+B. Image-to-Graph Learning and Structured Attention
+Image-to-graph methods detect objects before classifying
+their relations [34] or decode nodes and edges jointly with
+transformer set predictors [26], [27]; both must discover an
+unknown node set through anonymous queries and output a
+sparse set of relations. When the nodes are known, edges can
+instead be scored from pairs of node embeddings [35], [36].
+Outside graph prediction, priors have been built into trans-
+former attention [37] itself, confining it to predicted masks [38]
+or, in medical imaging, guiding it with attention gates [39],
+shape constraints [40], or anatomy-guided attention [41]. BGF
+unites these strands in a new formulation for image-to-graph
+learning: queries bound to a predefined node set, cross-
+attention confined to each node’s known spatial support rather
+than a predicted mask, and a bilinear decoder that outputs a
+complete weighted graph with per-edge uncertainty. It applies
+to tasks where the nodes of a target graph are fixed in advance.
+C. Uncertainty-Aware Regression
+Uncertainty in deep regression is commonly decomposed
+into aleatoric noise and epistemic model uncertainty [42].
+Heteroscedastic networks predict an input-dependent vari-
+ance [43], ensembles estimate epistemic uncertainty from
+multiple models [44], and evidential learning estimates uncer-
+tainty in a single forward pass by predicting the parameters
+of a higher-order distribution, which in regression yields
+both components [32]. BGF adopts evidential regression for
+connectome prediction: it propagates node-level evidential
+uncertainty through its bilinear decoder to assign a variance
+to every predicted edge, enabling edge-level abstention.
+III. METHOD
+BrainGraphFormer (BGF) is an anatomy-aware image-to-
+graph transformer that maps a single T1w image to an indi-
+vidual SC with an uncertainty for every edge (Fig. 2).
+A. Problem Formulation
+A brain atlas partitions the brain into N anatomically de-
+fined regions [1]–[5], which form the node set V = {1, . . . , N}
+of the SC. For each subject, tractography assigns every pair
+of regions (i, j) a non-negative edge weight gij (Sec. IV-A).
+Because edge weights span several orders of magnitude, we
+standardize each edge with training-set statistics as in Eq. (1),
+yij = gij −¯gij
+¯σij
+,
+(1)
+
+
+4
+IEEE TRANSACTIONS ON MEDICAL IMAGING
+where ¯gij and ¯σij are the mean and standard deviation of gij
+over the training subjects. The SC of a subject is then the
+weighted undirected graph in Eq. (2),
+G = (V, A),
+A ∈RN×N,
+Aij = Aji = yij,
+Aii = 0,
+(2)
+with E = N(N −1)/2 distinct edges.
+Let X ⊂RH×W ×D denote the space of T1w volumes and
+G the space of weighted graphs on V. T1w-to-SC prediction
+learns the parametric mapping in Eq. (3),
+fθ : X →G × RE
+>0,
+fθ(x) =
+( ˆG, {σ2
+ij}i<j
+)
+,
+(3)
+which assigns to a single image x an estimate ˆG of the
+subject’s SC and a variance σ2
+ij that quantifies the uncertainty
+of each edge. At inference, predicted weights are returned to
+the original scale by inverting Eq. (1), and negative values are
+set to zero.
+B. Visual Feature Extraction
+A frozen 3D vision transformer Φ, pretrained with self-
+supervision on large-scale medical volumes [28], converts the
+image into M visual tokens on a regular 3D grid (Eq. (4)),
+{fm}M
+m=1 = Φ(x),
+fm ∈RC,
+(4)
+where C is the embedding dimension of the backbone. Freez-
+ing Φ exploits representations learned from large unlabeled
+datasets without training a 3D encoder on a limited cohort,
+and any encoder that produces grid-aligned tokens can serve
+as Φ (Sec. IV-G).
+C. Anatomy-Aware Transformer
+The core of BGF is an encoder–decoder transformer of
+embedding dimension d. Its encoder contextualizes the visual
+tokens (Sec. III-C.1), and its decoder refines anatomical region
+queries (Sec. III-C.2) through atlas-masked cross-attention
+(Sec. III-C.3) before a bilinear edge decoder forms the graph
+(Sec. III-C.4).
+1) Visual Token Encoding: Each visual token is projected to
+dimension d by Wproj ∈Rd×C and receives a positional encod-
+ing πvis
+m , formed by concatenating sinusoidal encodings [45]
+of its three grid coordinates. A pre-norm transformer encoder
+Tenc then contextualizes the tokens (Eq. (5)),
+{hm}M
+m=1 = Tenc
+(
+{Wprojfm + πvis
+m }M
+m=1
+)
+,
+(5)
+where hm ∈Rd is the image evidence available to the decoder.
+2) Anatomical Region Queries: Set-prediction decoders use
+anonymous learned queries, each of which must infer from the
+image which entity it represents. In T1w-to-SC prediction, the
+nodes are known in advance (C2). BGF therefore binds one
+query to each atlas region and supplies its anatomy through
+the anatomical positional encoding in Eq. (6),
+πreg
+i
+= Wπ
+[
+emb(κi) ∥emb(ζi) ∥ϕ(ci) ∥ϕ(voli)
+]
+.
+(6)
+Here, κi is the anatomical identity of region i, ζi
+∈
+{left, right, midline} its hemisphere, and ci ∈R3 and voli
+its centroid and volume in the subject’s registered atlas. The
+operator emb(·) is a learned embedding table, ϕ(·) maps each
+coordinate to sinusoids at geometrically spaced frequencies,
+∥denotes concatenation, and Wπ projects to dimension d.
+Because identity and hemisphere are embedded separately,
+bilateral homologues share one identity embedding, which
+pools anatomical information across hemispheres while the
+remaining fields retain lateralization.
+Each query is initialized by combining its anatomical en-
+coding with the image evidence inside its region (Eq. (7)),
+ri = πreg
+i
++
+1
+|Ωi|
+∑
+m∈Ωi
+hm,
+i = 1, . . . , N,
+(7)
+where Ωi ⊆{1, . . . , M} is the set of grid cells occupied
+by region i in the registered atlas, dilated by one cell to
+include its boundary. A global relation token r0, not bound
+to any region [27], conditions the edge decoder on subject-
+level information.
+3) Atlas-Masked Cross-Attention: An edge depends on the
+morphology of the two regions it links, and unrestricted
+attention would dilute the evidence of small regions (C3).
+The decoder Tdec therefore applies full self-attention among
+{r0, . . . , rN} but masks their cross-attention to the visual
+tokens. With qi = WQri and km = WKhm, the cross-
+attention output of query i is given by Eq. (8),
+˜ri =
+M
+∑
+m=1
+αi,m WV hm,
+αi,m =
+
+
+
+
+
+exp
+(
+q⊤
+i km/√dk
+)
+∑
+m′∈Ωi exp
+(
+q⊤
+i km′/√dk
+),
+m ∈Ωi,
+0,
+otherwise,
+(8)
+where WQ, WK, and WV are learned projections and dk is
+the key dimension per head. Each region thus reads image
+evidence only from its own territory, whereas the relation to-
+ken attends to the entire image (Ω0 = {1, . . . , M}). Applying
+Eq. (8) in every decoder layer yields the region embeddings
+in Eq. (9),
+{zi}N
+i=0 = Tdec
+(
+{ri}N
+i=0; {hm}M
+m=1
+)
+,
+(9)
+where zi ∈Rd combines the evidence of region i with context
+from all other regions, and z0 is the updated relation token.
+4) Bilinear Edge Decoder: BGF models each edge as an
+interaction between the embeddings of its two endpoints, so
+that every region embedding is shared by all of its edges [35],
+[36]. Each zi is first mapped by a multilayer perceptron ψ and
+layer normalization (Eq. (10)),
+ei = LN
+(
+ψ(zi)
+)
+∈Rd.
+(10)
+The relation token z0 is decoded into a non-negative diagonal
+metric s ∈Rd, initialized at s ≈1, and the predicted
+standardized weight of edge (i, j) is the bilinear form in
+Eq. (11),
+γij =
+τ
+√
+d
+e⊤
+i diag(s) ej + b,
+(11)
+where τ and b are learned scalars. Equation (11) is symmetric
+in i and j, so the predicted graph is undirected by construction.
+
+
+AGHDAM ET AL.: BRAINGRAPHFORMER
+5
+D. Evidential Per-Edge Uncertainty
+A T1w image determines the SC only partially, and the
+tractography targets are noisy (C4). To expose both limits, an
+evidential uncertainty head [32] maps each region embedding
+zi to the parameters (νi, αi, βi) of a normal-inverse-gamma
+distribution, with νi > 0, αi > 1, and βi > 0. These
+parameters define the aleatoric variance ua
+i = βi/(αi −1),
+the epistemic variance ue
+i = βi/
+(
+νi(αi −1)
+)
+, and the total
+variance ui = ua
+i + ue
+i of region i. Modeling each coordinate
+l of ei as an independent random variable with mean eil and
+variance ui, the variance of Eq. (11) is given by Eq. (12),
+σ2
+ij = τ 2
+d
+(
+uj qi + ui qj + uiuj
+d
+∑
+l=1
+s2
+l
+)
++ ϵ,
+qi =
+d
+∑
+l=1
+s2
+l e2
+il,
+(12)
+where sl is the l-th entry of s and ϵ is a small constant for
+numerical stability. Every edge thus inherits the uncertainty
+of both regions it connects. Substituting ue
+i for ui in Eq. (12)
+gives the epistemic component σ2
+e,ij of each edge, and the
+aleatoric component is the remainder σ2
+ij −σ2
+e,ij, so the two
+sum to the total. Because training fits only the total variance,
+this split follows the evidential parameterization rather than
+separate supervision of each source.
+E. Training Objective
+BGF minimizes the objective in Eq. (13),
+L = Lnll + λcorr Lcorr + λvar Lvar,
+(13)
+which combines a heteroscedastic likelihood Lnll (Sec. III-E.1)
+with the two terms of the edge-population objective, Lcorr and
+Lvar (Sec. III-E.2), weighted by λcorr and λvar.
+1) Heteroscedastic Likelihood: The predicted mean and vari-
+ance of every edge are fitted jointly by a heteroscedastic
+Gaussian negative log-likelihood [43], defined in Eq. (14),
+Lnll = 1
+E
+∑
+i<j
+1
+2
+[
+(yij −γij)2
+σ2
+ij
++ log σ2
+ij
+]
+,
+(14)
+with γij and σ2
+ij from Eqs. (11) and (12). This likelihood lets
+the model assign larger variances to edges that it cannot predict
+accurately.
+2) Edge-Population Objective: The likelihood is largely sat-
+isfied by predictions close to the population mean, which
+leaves individual differences unrewarded (C1). The edge-
+population objective therefore operates across subjects. For
+a minibatch B, let ˜γij, ˜yij ∈R|B| collect the predicted and
+target standardized weights of edge (i, j) for the subjects in B,
+each centered on its minibatch mean. The first term, Eq. (15),
+drives the across-subject correlation of every edge toward one,
+following the diagonal term of [46],
+Lcorr =
+1
+E
+∑
+i<j
+(
+1 −corr
+(˜γij, ˜yij
+))2
+,
+corr(a, b) =
+a⊤b
+∥a∥∥b∥,
+(15)
+Because correlation ignores the amplitude of this variation,
+the first term alone admits predictions that vary in the right
+direction but only marginally around the population mean. The
+second term, Eq. (16), prevents this collapse with a floor on
+the across-subject spread of each edge [47],
+Lvar = 1
+E
+∑
+i<j
+max
+(
+0, η −sdB
+(
+γij
+))
+,
+(16)
+where sdB is the standard deviation over B and η = 1
+matches the unit scale of the standardized targets. Together,
+the two terms preserve the inter-subject variation that makes
+the predicted graphs subject-specific.
+IV. EXPERIMENTS AND RESULTS
+A. Dataset and Ground-Truth Connectomes
+Dataset and atlases. We use T1w and diffusion MRI of 1,040
+subjects from the Human Connectome Project Young Adult
+cohort [48], acquired with informed consent under protocols
+approved by the Washington University Institutional Review
+Board; this study used only the de-identified public data.
+Subjects are split by family into training (728), validation
+(156), and test (156) sets. To assess BGF across parcellation
+granularities, we use three atlases: Desikan–Killiany (DK)
+with subcortical segmentation (84 regions) [2], [3], AAL3
+(166) [4], and Schaefer-400 (400) [5]. The resulting graphs
+contain 3,486, 13,695, and 79,800 edges, respectively.
+Ground-truth connectomes.
+Diffusion data are corrected
+for susceptibility-induced distortions, eddy currents, and head
+motion and are denoised by a standard minimal-preprocessing
+pipeline [49]. Tractography is performed in MRtrix3 [50].
+Fiber orientation distributions are estimated from multi-tissue
+response functions by multi-shell multi-tissue constrained
+spherical deconvolution (maximum harmonic order 8) [51],
+followed by multi-tissue intensity normalization. A five-
+tissue-type segmentation of the anatomical image defines the
+gray/white-matter interface (GMWMI). From the GMWMI,
+10 million streamlines are generated with the probabilistic
+second-order integration over fiber orientation distributions
+(iFOD2) algorithm [52] under anatomically constrained trac-
+tography [53], with backtracking, cropping at the GMWMI,
+lengths of 20–250 mm, a maximum angle of 45◦, and a
+fiber orientation cutoff of 0.05. SIFT2 [54] then assigns
+each streamline k a weight wk and yields a subject-specific
+proportionality coeﬀicient µ that places subjects on a common
+scale. Streamline endpoints are assigned to the regions of the
+subject’s registered atlas within a 4 mm radial search, and the
+weight of edge (i, j) is given by Eq. (17),
+gij = µ
+∑
+k∈Sij
+wk,
+(17)
+where Sij is the set of streamlines connecting regions i and j.
+These weights are standardized per edge (Sec. III-A) to form
+the regression targets.
+B. Evaluation Protocol and Baselines
+Metrics. We assess predicted connectomes on three axes:
+inter-subject agreement, whole-connectome similarity, and
+
+
+6
+IEEE TRANSACTIONS ON MEDICAL IMAGING
+TABLE I
+MAIN RESULTS ON THREE BRAIN ATLAS GRANULARITIES
+Method
+Inter-subject agreement (per edge, across subjects)
+Whole-connectome (per subject)
+Desikan–Killiany (84)
+AAL3 (166)
+Schaefer (400)
+DK
+AAL3
+Schaefer
+ρ ↑
+CCC ↑
+Fing. ↑
+ρ ↑
+CCC ↑
+Fing. ↑
+ρ ↑
+CCC ↑
+Fing. ↑
+ρ ↑
+ρ ↑
+ρ ↑
+Population mean
+0.000
+0.000
+0.006
+0.000
+0.000
+0.006
+0.000
+0.000
+0.006
+0.967
+0.964
+0.908
+MLP readout†
+0.251
+0.162
+0.013
+0.204
+0.121
+0.019
+0.129
+0.068
+0.000
+0.964
+0.954
+0.904
+ViT readout†
+0.228
+0.170
+0.013
+0.206
+0.152
+0.006
+0.139
+0.083
+0.013
+0.955
+0.937
+0.898
+RelationFormer†
+0.279
+0.226
+0.071
+0.226
+0.178
+0.038
+0.166
+0.116
+0.006
+0.962
+0.957
+0.886
+BGF (ours)
+0.430
+0.386
+0.795
+0.368
+0.323
+0.840
+0.320
+0.267
+0.782
+0.972
+0.967
+0.916
+Inter-subject agreement: per-edge Spearman ρ and CCC across test subjects, and fingerprinting accuracy (Fing.; chance = 1/156 ≈0.006).
+Whole-connectome similarity: per-subject Spearman ρ across edges. The population mean has no inter-subject variance, so its inter-subject ρ and CCC are 0
+by construction; best values in bold. †Baselines share the frozen backbone, data split, targets, and parameter budget of BGF and differ only in the readout
+(Sec. IV-B).
+identifiability. Inter-subject agreement measures the recovery
+of individual differences. For each edge, predicted and ground-
+truth weights are compared across the test subjects by Spear-
+man’s ρ and Lin’s concordance correlation coeﬀicient (CCC),
+which are then averaged over edges. The population mean is
+a constant predictor: it has no variance across subjects and
+therefore scores zero on this axis. Whole-connectome similarity
+instead works within each subject: it correlates the predicted
+and ground-truth weights across all edges. The population
+mean already scores highly on this axis because most of the SC
+is shared across individuals, so we report it for reference only.
+Identifiability is measured by fingerprinting accuracy [55]:
+each predicted connectome is matched to all test ground-
+truth connectomes by Pearson correlation, and accuracy is the
+fraction matched to its own subject (chance = 1/156 ≈0.006).
+Network topology is compared on seven nodal measures (node
+strength, nodal and local eﬀiciency, clustering, betweenness,
+eigenvector centrality, and participation coeﬀicient) and four
+global measures (global eﬀiciency, modularity, transitivity,
+and total strength) [56]. Path lengths are inverse weights, clus-
+tering and transitivity are weighted [57], and the participation
+coeﬀicient uses a Louvain partition of the mean ground-truth
+connectome. Error analyses use the normalized mean absolute
+error, nMAE = ∑|ˆgij −gij|/ ∑gij, where both sums run
+over the evaluated edges and test subjects; normalizing by the
+total connectivity makes it comparable across atlases.
+Baselines. No prior method predicts the SC directly as a
+graph from a T1w image, so we construct several baselines
+for comparison. The population mean predicts the training-
+average connectome for every subject and thus provides a ref-
+erence for individual-level prediction. Three learned baselines
+share the frozen backbone, data split, targets, and parameter
+budget of BGF and differ only in the readout: a multilayer
+perceptron (MLP), an established vision transformer (ViT),
+and RelationFormer [27], an image-to-graph transformer with
+anonymous queries. None of these baselines uses anatomical
+priors, which isolates the contribution of the anatomical design
+of BGF. Table I and the topology analysis cover all three
+atlases; the backbone comparison, region-size, uncertainty,
+ablation, and embedding analyses use AAL3.
+C. Implementation Details
+Each T1w image is brain-extracted, resampled to a common
+1 mm isotropic grid, and intensity-normalized within the brain
+mask, and the registered atlas is resampled to the same
+grid. The atlases come from the HCP structural preprocessing
+(AAL3 and Schaefer-400 via the MNI-to-native warp, DK
+from FreeSurfer), so no diffusion data enter the model at
+inference. Visual features are extracted by the frozen 3DINO
+backbone [28]. BGF has width d = 256 with 3 encoder and
+4 decoder layers and is trained for 1000 epochs with AdamW
+(learning rate 10−4, batch size 8) on a single NVIDIA H100
+GPU, with λcorr = λvar = 0.5. The checkpoint with the
+highest validation CCC is retained, and the code and evaluation
+protocol will be released upon acceptance.
+D. Main Results on Three Atlas Granularities
+Accuracy and identifiability.
+On all three atlases, BGF
+achieves the highest inter-subject agreement (Table I), exceed-
+ing the per-edge ρ of the strongest baseline, RelationFormer,
+by 54% on DK (0.430 vs. 0.279) and by 93% on Schaefer-
+400 (0.320 vs. 0.166). Because the learned baselines share
+the backbone, targets, and parameter budget of BGF, the
+margin arises from its readout design; the ablations (Sec. IV-
+G) trace much of it to the anatomical encoding and atlas-
+masked attention. The relative gain increases with granular-
+ity, which indicates that the anatomical priors matter most
+when regions are small and their image evidence is limited.
+Beyond edge-wise agreement, we ask whether each predicted
+connectome is specific to its subject. Baseline fingerprinting
+accuracy falls to chance as parcellations become finer, whereas
+BGF identifies 78–84% of test subjects on every atlas. Finer
+parcellations therefore reduce the precision of individual edges
+but not the subject specificity of the predicted graph. Whole-
+connectome similarity illustrates why inter-subject agreement
+is required: the population mean reaches 0.967 on DK without
+any individual information, and BGF is the only method that
+exceeds it on both axes.
+Network topology. Table II examines whether the predicted
+connectomes preserve the graph-theoretical measures of each
+subject. Measures that aggregate many edges are recovered
+
+
+AGHDAM ET AL.: BRAINGRAPHFORMER
+7
+TABLE II
+RECOVERY OF GRAPH-THEORETICAL MEASURES BY BGF
+Desikan–Killiany (84)
+AAL3 (166)
+Schaefer (400)
+Graph measure
+Inter-subject
+Whole-connectome
+Inter-subject
+Whole-connectome
+Inter-subject
+Whole-connectome
+Nodal measures
+Node strength
+0.723
+0.984
+0.635
+0.990
+0.565
+0.826
+Nodal eﬀiciency
+0.761
+0.970
+0.686
+0.986
+0.717
+0.825
+Local eﬀiciency
+0.435
+0.942
+0.356
+0.968
+0.263
+0.854
+Clustering coeﬀicient
+0.470
+0.979
+0.393
+0.981
+0.270
+0.744
+Betweenness centrality
+0.279
+0.907
+0.294
+0.891
+0.282
+0.682
+Eigenvector centrality
+0.474
+0.983
+0.415
+0.987
+0.411
+0.722
+Participation coeﬀicient
+0.405
+0.949
+0.381
+0.945
+0.293
+0.935
+Global measures
+Global eﬀiciency
+0.917
+—
+0.902
+—
+0.890
+—
+Modularity Q
+0.304
+—
+0.583
+—
+0.488
+—
+Transitivity
+0.456
+—
+0.346
+—
+0.166
+—
+Total strength
+0.938
+—
+0.918
+—
+0.908
+—
+Spearman’s ρ between each measure on the predicted and ground-truth test connectomes, across subjects (inter-subject; averaged over regions for nodal
+measures) or across regions within each subject (whole-connectome; averaged over subjects); global measures have no whole-connectome score (—).
+Definitions in Sec. IV-B.
+TABLE III
+ACCURACY VERSUS REGION SIZE (AAL3)
+Stratum
+Size (mm3)
+ρ ↑
+CCC ↑
+nMAE ↓
+Q1 (smallest)
+292
+0.310
+0.260
+0.419
+Q2
+2,192
+0.323
+0.281
+0.361
+Q3
+7,166
+0.416
+0.375
+0.279
+Q4 (largest)
+18,087
+0.452
+0.423
+0.228
+All
+6,865
+0.368
+0.323
+0.271
+Regions are binned into volume quartiles, and each metric is computed on
+the subgraph induced by the regions of a stratum; All denotes the full graph.
+most faithfully. Across atlases, global eﬀiciency (ρ = 0.89–
+0.92) and total strength (0.91–0.94) agree closely with the
+ground truth, and node strength and nodal eﬀiciency reach
+0.57–0.76, well above the per-edge agreement of Table I.
+Errors in individual edges therefore partly cancel when many
+edges are aggregated into one measure. Measures that depend
+on local triangles or on shortest-path routing are recovered
+less accurately: local eﬀiciency, clustering, transitivity, and
+betweenness lie between 0.17 and 0.47, and the segregation
+measures decline as parcellations become finer, which may
+reflect the greater sensitivity of local topology to errors in
+individual connections. On the whole-connectome axis, all
+nodal measures reach ρ ≥0.68, so the spatial pattern of each
+measure across regions is preserved within every subject.
+Accuracy versus region size.
+Larger regions receive more
+streamlines, so their ground-truth weights rest on more stream-
+line evidence. Across volume quartiles (Table III), ρ increases
+monotonically from 0.310 (Q1, smallest) to 0.452 (Q4), CCC
+from 0.260 to 0.423, and nMAE decreases from 0.419 to 0.228
+(volume–accuracy Spearman r = 0.38). The residual error is
+therefore tied to region size, which limits both the streamline
+evidence behind the targets and the image evidence available
+to each region; connections of small regions remain the hardest
+to predict from a T1w image.
+(a) Tractography reference
+(b) BGF prediction (T1w only)
+Fig. 3. Predicted connectome of a test subject (AAL3). The strongest
+1% of connections of (a) the tractography reference and (b) the BGF
+prediction; colour and thickness encode connection strength (left lateral
+view; A, anterior; P, posterior; S, superior; I, inferior). The curvature is for
+display only and does not depict streamlines.
+Left
+Right
+Midline
+(a) hemisphere
+Frontal
+Parietal
+Temporal
+Occipital
+Limbic
+Subcortical
+Brainstem
+Cerebellum
+(b) lobe
+Fig. 4. Region embeddings reflect anatomy. t-SNE of the region em-
+beddings (final decoder layer, test subjects), colored by (a) hemisphere
+and (b) lobe.
+E. Qualitative Results
+Predicted connectome. Figure 3 shows a test subject: the ref-
+erence and predicted connectomes share 85% of their strongest
+1% of connections (Figs. 3a and 3b).
+Region embeddings.
+To examine what anatomy the model
+has learned to abstract in its region queries, we analyze
+the embeddings of the final decoder layer on the test set.
+In a t-SNE projection (Fig. 4), the embeddings separate by
+hemisphere and lobe, and within each lobe they form sub-
+clusters that gather the same region across subjects. Linear
+probes trained on these embeddings classify hemisphere and
+
+
+8
+IEEE TRANSACTIONS ON MEDICAL IMAGING
+TABLE IV
+UNCERTAINTY-GUIDED SELECTIVE PREDICTION (AAL3)
+Error reduction (%) ↑
+Abstention rule
+90
+75
+50
+25
+AURC ↓
+Random
+0.0
+0.0
+0.0
+0.0
+0.667
+Total unc. (ours)
+6.4
+12.1
+20.5
+32.0
+0.515
+Oracle
+26.5
+46.1
+69.1
+87.4
+0.250
+Test edges are ranked by predicted total uncertainty and the least confident
+are withheld; cells give the nMAE reduction at each coverage (% of edges
+retained) relative to full coverage. RANDOM: mean of 10 random orderings;
+Oracle: ranking by true error; AURC: area under the risk–coverage curve.
+lobe with an accuracy of 1.00 (chance: 0.47 and 0.23), same-
+region retrieval exceeds 0.9 mAP against 0.006 at chance,
+and the silhouette score is 0.323. The embeddings therefore
+capture anatomy at several levels (hemisphere, lobe, and
+individual region) consistently across subjects, showing that
+the model has learned to abstract brain anatomy in its internal
+representations, as the anatomical query design intends.
+F. Uncertainty Analysis
+Figure 5a relates the two uncertainty components of Sec. III-
+D to the held-out error. The parameterized aleatoric compo-
+nent correlates with the error on the weakest edges (ρ ≈0.66
+for the weakest 5%). These connections rest on few stream-
+lines, so their tractography targets are the noisiest, which is the
+error the aleatoric term is meant to capture; as stronger, better-
+sampled connections are included, this association weakens.
+The epistemic component correlates more weakly. Regions
+with high epistemic scores include several deep and small
+structures (Fig. 5b). These associations describe the learned
+scores, not a validated decomposition of error sources.
+The uncertainty is also actionable (Table IV). Withholding
+the most uncertain half of the edges reduces nMAE by 20.5%,
+compared with 0% for random abstention and 69.1% for an
+oracle that ranks edges by their true error. Because the ranking
+relies only on the predicted uncertainty, no ground truth is
+required at test time.
+G. Ablation Studies
+Components. Table V removes one component at a time on
+AAL3. The anatomical positional encoding has the largest
+effect: without it, ρ is 20% lower and fingerprinting accuracy
+falls from 84.0% to 16.7%, because anonymous queries cannot
+bind subject-specific structure to named regions. Replacing
+atlas-masked with unrestricted cross-attention also lowers ρ by
+12%, which suggests that restricting each query to its region’s
+territory helps ground the prediction in that region’s anatomy.
+In contrast, the relation token and the edge-population ob-
+jective mainly affect identifiability, reducing fingerprinting
+accuracy to 44.9% and 71.8%, respectively. This pattern is
+consistent with the relation token setting a subject-dependent
+weighting of embedding dimensions in the edge decoder,
+and with the edge-population objective being the only loss
+term that compares predictions across subjects, whereas the
+likelihood term alone is satisfied by predictions near the
+population mean. Finally, removing the evidential head leaves
+0
+20
+40
+60
+80
+100
+Weakest edges retained  (%)
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Correlation with error 
+Uncertainty
+Epistemic
+Total
+Aleatoric
+(a)
+0.00
+0.02
+0.04
+Epistemic unc.
+Sagittal (L)
+Sagittal (R)
+L
+R
+Coronal
+L
+R
+Axial
+(b)
+Fig. 5. Uncertainty analysis. (a) Spearman correlation between each
+uncertainty component and the per-edge absolute error versus the frac-
+tion of weakest edges retained (test set); aleatoric uncertainty is the total
+minus the propagated epistemic variance. (b) Mean per-region epistemic
+uncertainty (test set), highest in small brainstem nuclei, the cerebellar
+vermis, and medial temporal regions, and lowest in the lateral temporal
+cortex.
+TABLE V
+ABLATION OF BGF COMPONENTS (AAL3)
+Variant
+ρ ↑
+CCC ↑
+Fing. ↑
+Full BGF
+0.368
+0.323
+0.840
+−anatomical positional encoding
+0.293
+0.255
+0.167
+−atlas-masked cross-attention
+0.325
+0.290
+0.756
+−relation token
+0.346
+0.275
+0.449
+−evidential uncertainty head
+0.363
+0.327
+0.833
+−edge-population objective
+0.359
+0.299
+0.718
+Atlas-masked cross-attention is replaced by unrestricted cross-attention, and
+the evidential head by a point prediction. Fing.: fingerprinting accuracy.
+accuracy essentially unchanged, so the uncertainty estimates
+come at no cost in accuracy.
+Anatomical encoding fields. Table VI removes one field of
+the anatomical positional encoding at a time. Volume is the
+most informative field: without it, fingerprinting accuracy falls
+to 26.9% and ρ is 11% lower, consistent with region size
+governing the streamline evidence of each edge. Removing the
+identity, hemisphere, or centroid reduces fingerprinting accu-
+racy by 2–6 percentage points, and the centroid contributes
+least. Of the two fields measured in each subject’s registered
+atlas, volume matters far more than centroid, which suggests
+that the encoding passes individual morphology to the queries
+mainly through region size.
+Choice of backbone. Table VII replaces the frozen encoder
+while keeping the decoder and training fixed. 3DINO yields the
+best results, with a 37% higher ρ and a 62% higher fingerprint-
+ing accuracy than the best alternative. The alternatives, which
+include two encoders pretrained on brain MRI, lie within 0.023
+of one another in ρ, so brain-specific pretraining alone does
+not explain the gap. Every alternative still outperforms the
+strongest baseline of Table I, which confirms that the gains of
+BGF arise primarily from its decoder.
+
+
+AGHDAM ET AL.: BRAINGRAPHFORMER
+9
+TABLE VI
+ABLATION OF THE ANATOMICAL ENCODING FIELDS (AAL3)
+Anatomical encoding
+ρ ↑
+CCC ↑
+Fing. ↑
+All fields
+0.368
+0.323
+0.840
+−identity
+0.354
+0.313
+0.788
+−hemisphere
+0.357
+0.315
+0.782
+−centroid
+0.363
+0.321
+0.821
+−volume
+0.326
+0.277
+0.269
+No anatomical encoding
+0.293
+0.255
+0.167
+Each field of the anatomical positional encoding is removed in turn; the last
+row removes the encoding entirely. Fing.: fingerprinting accuracy.
+TABLE VII
+COMPARISON OF FROZEN FEATURE-EXTRACTION BACKBONES (AAL3)
+Frozen backbone
+ρ ↑
+CCC ↑
+Fing. ↑
+MedicalNet [29]
+0.269
+0.233
+0.404
+BrainSegFounder [30]
+0.246
+0.223
+0.519
+BrainIAC [31]
+0.256
+0.229
+0.500
+3DINO (used in BGF) [28]
+0.368
+0.323
+0.840
+Only the frozen encoder is replaced; the decoder, data split, and training
+recipe are identical. Metrics are defined as in Table I; best values in bold.
+V. DISCUSSION
+What a T1w image can and cannot reveal. This study
+shows that a routinely acquired T1w image carries enough
+information to predict an individual’s structural connectome.
+Two results make this case. First, the predicted connectomes
+are subject-specific: they identify most held-out subjects on
+every atlas, whereas the matched baselines lose this ability
+as parcellations become finer (Table I). Second, the network
+organization that connectome studies analyze is preserved: in-
+tegration measures such as global eﬀiciency and total strength
+closely track their tractography-derived values (Table II). Per-
+connection agreement is more modest, as expected: a T1w
+image captures tissue morphology and anatomical boundaries,
+which inform white-matter pathways only indirectly [18],
+and the tractography reference is itself an imperfect estimate
+of the SC, with false-positive and missed connections [12],
+[13] that concentrate on weak connections. These are also
+the connections to which BGF assigns the highest aleatoric
+uncertainty, so the model identifies its least certain predictions
+without access to ground truth.
+Clinical implications. In cohorts or retrospective datasets
+without usable dMRI, BGF provides an individual SC estimate
+from a T1w image that is already part of nearly every protocol,
+in a single forward pass and without tractography. Its per-
+edge uncertainty adds a safeguard that standard tractography
+pipelines do not provide: low-confidence connections can
+be flagged or withheld before downstream analysis, which
+lowers the error of the retained connections without access
+to ground truth (Table IV). Because network-level measures
+are recovered most faithfully, BGF is particularly suited to the
+integration analyses commonly used in clinical connectome
+studies. BGF complements dMRI tractography, which remains
+the reference wherever suitable diffusion data exist.
+Limitations and future work. This study establishes the fea-
+sibility of predicting individual structural connectomes from
+T1w MRI at three parcellation scales in healthy young adults
+scanned with one protocol. The natural next step is to test
+whether BGF reproduces connectome biomarkers across pop-
+ulations, ages, and sites, including disease-related alterations.
+Higher-resolution encoders may further sharpen the prediction
+of small regions, which currently occupy few image tokens.
+VI. CONCLUSION
+This work introduced T1w-to-SC prediction, the inference
+of an individual’s structural connectome directly from a sin-
+gle T1-weighted image, and argued that the SC should be
+predicted as a graph, with an uncertainty estimate for every
+connection. BrainGraphFormer realizes this formulation by
+assigning each atlas region a query token that carries anatom-
+ical priors, restricting its attention to the region’s territory,
+predicting every edge with a bilinear decoder, and estimating
+the uncertainty of each edge with an evidential head. Across
+three atlases, BGF outperformed matched baselines, identified
+held-out subjects from their predicted connectomes alone,
+and flagged uncertain connections without access to ground
+truth. These results indicate that routinely acquired T1w MRI
+carries recoverable, subject-specific connectivity information.
+Once validated in clinical populations, this information could
+extend individual connectome analysis to the many cohorts
+and archives in which dMRI is unavailable or unusable.
+ACKNOWLEDGMENT
+Data were provided by the Human Connectome Project,
+WU-Minn Consortium (Principal Investigators: David Van
+Essen and Kamil Ugurbil; 1U54MH091657) funded by the
+16 NIH Institutes and Centers that support the NIH Blueprint
+for Neuroscience Research; and by the McDonnell Center
+for Systems Neuroscience at Washington University. Claude
+(Anthropic) was used for language editing throughout the
+manuscript and to assist with the rendering code for Fig. 3;
+the authors designed the study and verified all content.
+REFERENCES
+[1] S. B. Eickhoff, B. T. T. Yeo, and S. Genon, “Imaging-based parcellations
+of the human brain,” Nat. Rev. Neurosci., vol. 19, no. 11, pp. 672–686,
+2018.
+[2] R. S. Desikan et al., “An automated labeling system for subdividing
+the human cerebral cortex on MRI scans into gyral based regions of
+interest,” NeuroImage, vol. 31, no. 3, pp. 968–980, 2006.
+[3] B. Fischl et al., “Whole brain segmentation: Automated labeling of
+neuroanatomical structures in the human brain,” Neuron, vol. 33, no. 3,
+pp. 341–355, 2002.
+[4] E. T. Rolls, C.-C. Huang, C.-P. Lin, J. Feng, and M. Joliot, “Automated
+anatomical labelling atlas 3,” NeuroImage, vol. 206, p. 116189, 2020.
+[5] A. Schaefer et al., “Local-global parcellation of the human cerebral
+cortex from intrinsic functional connectivity MRI,” Cereb. Cortex,
+vol. 28, no. 9, pp. 3095–3114, 2018.
+[6] S. N. Sotiropoulos and A. Zalesky, “Building connectomes using diffu-
+sion MRI: Why, how and but,” NMR Biomed., vol. 32, no. 4, p. e3752,
+2019.
+[7] M. P. van den Heuvel and O. Sporns, “A cross-disorder connectome
+landscape of brain dysconnectivity,” Nat. Rev. Neurosci., vol. 20, no. 7,
+pp. 435–446, 2019.
+[8] A. Raj, A. Kuceyeski, and M. Weiner, “A network diffusion model of
+disease progression in dementia,” Neuron, vol. 73, no. 6, pp. 1204–1215,
+2012.
+[9] J. W. Vogel et al., “Spread of pathological tau proteins through commu-
+nicating neurons in human Alzheimer’s disease,” Nat. Commun., vol. 11,
+p. 2612, 2020.
+
+
+10
+IEEE TRANSACTIONS ON MEDICAL IMAGING
+[10] T. Zhao et al., “Age-related changes in the topological organization of
+the white matter structural connectome across the human lifespan,” Hum.
+Brain Mapp., vol. 36, no. 10, pp. 3777–3792, 2015.
+[11] B. Jeurissen, M. Descoteaux, S. Mori, and A. Leemans, “Diffusion MRI
+fiber tractography of the brain,” NMR Biomed., vol. 32, no. 4, p. e3785,
+2019.
+[12] C. Thomas et al., “Anatomical accuracy of brain connections derived
+from diffusion MRI tractography is inherently limited,” Proc. Natl. Acad.
+Sci. USA, vol. 111, no. 46, pp. 16 574–16 579, 2014.
+[13] K. H. Maier-Hein et al., “The challenge of mapping the human connec-
+tome based on diffusion tractography,” Nat. Commun., vol. 8, p. 1349,
+2017.
+[14] C. M. W. Tax et al., “Cross-scanner and cross-protocol diffusion
+MRI data harmonisation: A benchmark database and evaluation of
+algorithms,” NeuroImage, vol. 195, pp. 285–299, 2019.
+[15] M. W. Vernooij et al., “Dementia imaging in clinical practice: A
+European-wide survey of 193 centres and conclusions by the ESNR
+working group,” Neuroradiology, vol. 61, no. 6, pp. 633–642, 2019.
+[16] G. L. Baum et al., “The impact of in-scanner head motion on structural
+connectivity derived from diffusion MRI,” NeuroImage, vol. 173, pp.
+275–286, 2018.
+[17] R. A. I. Bethlehem et al., “Brain charts for the human lifespan,” Nature,
+vol. 604, no. 7906, pp. 525–533, 2022.
+[18] G. Gong, Y. He, Z. J. Chen, and A. C. Evans, “Convergence and
+divergence of thickness correlations with diffusion connections across
+the human cerebral cortex,” NeuroImage, vol. 59, no. 2, pp. 1239–1248,
+2012.
+[19] L. Y. Cai et al., “Tractography from T1-weighted MRI: Empirically ex-
+ploring the clinical viability of streamline propagation without diffusion
+MRI,” Imaging Neurosci., vol. 2, p. imag-2-00259, 2024.
+[20] Y.-F. Tan, K. M. Huynh, S. Liu, R. C.-W. Phan, C.-M. Ting, and P.-T.
+Yap, “Anatomy-to-tract mapping infers white matter pathways without
+diffusion streamline propagation,” Nat. Commun., vol. 17, p. 36, 2026.
+[21] T. Sarwar, Y. Tian, B. T. T. Yeo, K. Ramamohanarao, and A. Zalesky,
+“Structure-function coupling in the human connectome: A machine
+learning approach,” NeuroImage, vol. 226, p. 117609, 2021.
+[22] M. Isallari and I. Rekik, “Brain graph super-resolution using adversarial
+graph neural network with application to functional brain connectivity,”
+Med. Image Anal., vol. 71, p. 102084, 2021.
+[23] A. Bessadok, M. A. Mahjoub, and I. Rekik, “Brain multigraph prediction
+using topology-aware adversarial graph neural network,” Med. Image
+Anal., vol. 72, p. 102090, 2021.
+[24] A. Mehrtash, W. M. Wells, C. M. Tempany, P. Abolmaesumi, and
+T. Kapur, “Confidence calibration and predictive uncertainty estimation
+for deep medical image segmentation,” IEEE Trans. Med. Imag., vol. 39,
+no. 12, pp. 3868–3878, 2020.
+[25] B. Kompa, J. Snoek, and A. L. Beam, “Second opinion needed:
+Communicating uncertainty in medical machine learning,” npj Digit.
+Med., vol. 4, p. 4, 2021.
+[26] N. Carion, F. Massa, G. Synnaeve, N. Usunier, A. Kirillov, and
+S. Zagoruyko, “End-to-end object detection with transformers,” in Proc.
+Eur. Conf. Comput. Vis., 2020, pp. 213–229.
+[27] S. Shit et al., “Relationformer: A unified framework for image-to-graph
+generation,” in Proc. Eur. Conf. Comput. Vis., 2022, pp. 422–439.
+[28] T. Xu et al., “A generalizable 3D framework and model for self-
+supervised learning in medical imaging,” npj Digit. Med., vol. 8, p.
+639, 2025.
+[29] S. Chen, K. Ma, and Y. Zheng, “Med3D: Transfer learning for 3D
+medical image analysis,” arXiv preprint arXiv:1904.00625, 2019.
+[30] J. Cox et al., “BrainSegFounder: Towards 3D foundation models for
+neuroimage segmentation,” Med. Image Anal., vol. 97, p. 103301, 2024.
+[31] D. Tak et al., “A generalizable foundation model for analysis of human
+brain MRI,” Nat. Neurosci., vol. 29, no. 4, pp. 945–956, 2026.
+[32] A. Amini, W. Schwarting, A. Soleimany, and D. Rus, “Deep evidential
+regression,” in Adv. Neural Inf. Process. Syst., vol. 33, 2020, pp. 14 927–
+14 937.
+[33] P. Zhu, Y. Fu, N. Chen, and A. Qiu, “Q-space guided multi-modal
+translation network for diffusion-weighted image synthesis,” IEEE Trans.
+Med. Imag., vol. 45, no. 3, pp. 1167–1178, 2026.
+[34] C. Lu, R. Krishna, M. S. Bernstein, and L. Fei-Fei, “Visual relationship
+detection with language priors,” in Proc. Eur. Conf. Comput. Vis., 2016,
+pp. 852–869.
+[35] T. N. Kipf and M. Welling, “Variational graph auto-encoders,” in Proc.
+NIPS Workshop Bayesian Deep Learn., 2016.
+[36] B. Yang, W.-t. Yih, X. He, J. Gao, and L. Deng, “Embedding entities
+and relations for learning and inference in knowledge bases,” in Proc.
+Int. Conf. Learn. Represent., 2015.
+[37] A. Dosovitskiy et al., “An image is worth 16x16 words: Transformers
+for image recognition at scale,” in Proc. Int. Conf. Learn. Represent.,
+2021.
+[38] B. Cheng, I. Misra, A. G. Schwing, A. Kirillov, and R. Girdhar,
+“Masked-attention mask transformer for universal image segmentation,”
+in Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit., 2022, pp.
+1280–1289.
+[39] J. Schlemper et al., “Attention gated networks: Learning to leverage
+salient regions in medical images,” Med. Image Anal., vol. 53, pp. 197–
+207, 2019.
+[40] O. Oktay et al., “Anatomically constrained neural networks (ACNNs):
+Application to cardiac image enhancement and segmentation,” IEEE
+Trans. Med. Imag., vol. 37, no. 2, pp. 384–395, 2018.
+[41] L. Sun, W. Shao, D. Zhang, and M. Liu, “Anatomical attention guided
+deep networks for ROI segmentation of brain MR images,” IEEE Trans.
+Med. Imag., vol. 39, no. 6, pp. 2000–2012, 2020.
+[42] A. Kendall and Y. Gal, “What uncertainties do we need in Bayesian
+deep learning for computer vision?” in Adv. Neural Inf. Process. Syst.,
+vol. 30, 2017, pp. 5574–5584.
+[43] D. A. Nix and A. S. Weigend, “Estimating the mean and variance of the
+target probability distribution,” in Proc. IEEE Int. Conf. Neural Netw.,
+vol. 1, 1994, pp. 55–60.
+[44] B. Lakshminarayanan, A. Pritzel, and C. Blundell, “Simple and scalable
+predictive uncertainty estimation using deep ensembles,” in Adv. Neural
+Inf. Process. Syst., vol. 30, 2017, pp. 6402–6413.
+[45] A. Vaswani et al., “Attention is all you need,” in Adv. Neural Inf. Process.
+Syst., vol. 30, 2017, pp. 5998–6008.
+[46] J. Zbontar, L. Jing, I. Misra, Y. LeCun, and S. Deny, “Barlow Twins:
+Self-supervised learning via redundancy reduction,” in Proc. Int. Conf.
+Mach. Learn., ser. Proceedings of Machine Learning Research, vol. 139.
+PMLR, 2021, pp. 12 310–12 320.
+[47] A. Bardes, J. Ponce, and Y. LeCun, “VICReg: Variance-invariance-
+covariance regularization for self-supervised learning,” in Proc. Int.
+Conf. Learn. Represent., 2022.
+[48] D. C. Van Essen, S. M. Smith, D. M. Barch, T. E. J. Behrens, E. Yacoub,
+and K. Ugurbil, “The WU-Minn Human Connectome Project: An
+overview,” NeuroImage, vol. 80, pp. 62–79, 2013.
+[49] J. L. R. Andersson and S. N. Sotiropoulos, “An integrated approach to
+correction for off-resonance effects and subject movement in diffusion
+MR imaging,” NeuroImage, vol. 125, pp. 1063–1078, 2016.
+[50] J.-D. Tournier et al., “MRtrix3: A fast, flexible and open software frame-
+work for medical image processing and visualisation,” NeuroImage, vol.
+202, p. 116137, 2019.
+[51] B. Jeurissen, J.-D. Tournier, T. Dhollander, A. Connelly, and J. Sijbers,
+“Multi-tissue constrained spherical deconvolution for improved analysis
+of multi-shell diffusion MRI data,” NeuroImage, vol. 103, pp. 411–426,
+2014.
+[52] J.-D. Tournier, F. Calamante, and A. Connelly, “Improved probabilistic
+streamlines tractography by 2nd order integration over fibre orientation
+distributions,” in Proc. 18th Annu. Meeting Int. Soc. Magn. Reson. Med.,
+Stockholm, Sweden, 2010, p. 1670.
+[53] R.
+E.
+Smith,
+J.-D.
+Tournier,
+F.
+Calamante,
+and
+A.
+Connelly,
+“Anatomically-constrained
+tractography:
+Improved
+diffusion
+MRI
+streamlines tractography through effective use of anatomical informa-
+tion,” NeuroImage, vol. 62, no. 3, pp. 1924–1938, 2012.
+[54] ——, “SIFT2: Enabling dense quantitative assessment of brain white
+matter connectivity using streamlines tractography,” NeuroImage, vol.
+119, pp. 338–351, 2015.
+[55] E. S. Finn et al., “Functional connectome fingerprinting: Identifying
+individuals using patterns of brain connectivity,” Nat. Neurosci., vol. 18,
+no. 11, pp. 1664–1671, 2015.
+[56] M. Rubinov and O. Sporns, “Complex network measures of brain
+connectivity: Uses and interpretations,” NeuroImage, vol. 52, no. 3, pp.
+1059–1069, 2010.
+[57] J.-P. Onnela, J. Saramäki, J. Kertész, and K. Kaski, “Intensity and
+coherence of motifs in weighted complex networks,” Phys. Rev. E,
+vol. 71, no. 6, p. 065103, 2005.
