@@ -1,0 +1,1263 @@
+Title: STAVL-MR: Statement Verification Pretraining for Brain MRI Vision-Language Models
+
+URL Source: https://arxiv.org/pdf/2612.15988v1
+
+Published Time: Fri, 11 Dec 2026 01:45:20 GMT
+
+Number of Pages: 25
+
+Markdown Content:
+# STAVL-MR: Statement Verification Pretraining for Brain MRI Vision-Language Models 
+
+## Hannah Yun ∗ Hyunwoong Kim ∗ Taejin Jeong Junhyun Park Mingyeong Jeon Seongeun Lee Jonggwon Park †
+
+## DEEPNOID Inc., Seoul, South Korea 
+
+{hnyun, hwkim, tjjeong, jh park, christy4526, selee, jgpark }@deepnoid.com 
+
+## Abstract 
+
+Brain magnetic resonance imaging (MRI) reports de-scribe multiple findings in lengthy narratives, where subtle changes in wording can lead to substantially different clin-ical interpretations. However, existing image-report mod-els exhibit limited sensitivity to these semantic differences. In this paper, we present STAVL-MR (STA tement Verifi-cation Pretraining for Brain MRI Vision-Language Mod-els), a two-stage framework that learns clinically mean-ingful distinctions through statement verification. The first stage jointly trains a report latent block and statement veri-fier on text alone to verify report statements, single-attribute counterfactuals, and cross-report statements against a re-port. The second stage employs a multi-sequence MRI en-coder to predict report representations under latent align-ment and supervision from the verifier, thereby preserv-ing these clinical distinctions in visual features. We fur-ther introduce MR-RATE-cFact , a counterfactual zero-shot benchmark for evaluating sensitivity to changes in five clin-ical attributes: existence, laterality, location, signal, and size. Across multiple datasets, STAVL-MR outperforms baselines in zero-shot and downstream tasks, while anal-yses show improved sensitivity to subtle changes in clinical meaning. Code is available at https://github.com/ deepnoid-ai/STAVL-MR .
+
+## 1. Introduction 
+
+Vision-language models (VLMs) are becoming a scalable paradigm for medical image analysis [23, 63, 80], because radiology reports accumulate naturally in the clinical work-flow, which makes large numbers of image-report pairs available without additional annotation. Medical image datasets with paired reports have been released for chest X-ray [11, 29], computed tomography (CT) [6, 23] and mag-
+
+> *
+
+Equal contribution. 
+
+> †
+
+Corresponding author. (a) Details matter in radiology reports     
+
+> Original MRI Report Statement
+> There is a peripherally enhancing metastatic mass lesion in the left frontal subcortical white matter, measuring 23mm at its widest point.
+> Even a single-attribute edit can completely change the clinical meaning.
+> Existence
+> Counterfactual Examples
+> Laterality Location Signal Size
+> mass
+> no mass
+> left
+> right
+> frontal
+> occipital
+> enhancing
+> non-enhancing
+> 23mm
+> 45mm
+
+(b) But do contrastive VLMs understand these details?  ✗             
+
+> ✓Correct Answer
+> Wrong Answer
+> Statement
+> Original statement
+> mass → no mass
+> left → right
+> frontal → occipital
+> 23mm → 45mm
+> enhancing → non-enhancing
+> Contrastive VLMs
+> True ✓
+> True ✗
+> True ✗
+> True ✗
+> True ✗
+> True ✗
+> STAVL-MR (Ours)
+> True ✓
+> False ✓
+> False ✓
+> False ✓
+> False ✓
+> False ✓
+
+Figure 1. STAVL-MR understands the details of radiology reports. (a) Small edits to statements in radiology reports lead to drasti-cally different clinical meanings. (b) Contrastive VLMs struggle to verify the truthfulness of counterfactual statements with high textual similarity. By integrating counterfactual statements during statement verification pretraining, STAVL-MR learns to correctly verify report statements and their counterfactual variants. 
+
+netic resonance imaging (MRI) [20]. Such datasets have led to active research on vision-language alignment [6, 23, 37, 80, 81] and radiology report generation [13, 21, 32, 33, 61]. In particular, VLMs based on contrastive language-image pretraining (CLIP) [51] enable zero-shot classification of findings from text prompts [23, 63, 81] and provide visual representations that transfer well to downstream tasks [6, 27, 37, 80]. Beyond identifying findings, radiology reports describe their anatomical site, laterality, size, morphology and sever-ity, and also state negative and normal findings [15, 16, 28]. Even changing a single word, for example “left” to “right”, 1arXiv:2612.15988v1 [cs.CV] 10 Dec 2026 leaves the sentence fluent but can make it a clinically sig-nificant error [52, 55, 77]. Medical VLMs, however, re-main insensitive to these clinically important details. Con-trastive VLMs struggle with negation [1, 2, 31], and genera-tive medical VLMs often fail when asked about the position or laterality of a finding [42, 75]. We trace this insensitivity to how reports are used as su-pervision. Existing contrastive VLMs learn by matching each study to its own report among the reports of other stud-ies, which usually differ in many respects at once, so a few salient cues are enough to tell them apart [6, 7, 59, 78]. A statement that is wrong in a single attribute rarely appears as a negative, so contrastive VLMs often fail to recognize such an edit as false (Fig. 1b). This issue can be more pro-nounced in brain MRI, where a finding is characterized by combining its signals across multiple sequences [17, 70]. A single lengthy report thus describes many sequence-specific details of each finding [14, 16], so each detail may con-tribute only weakly to the report-level training signal. In the first stage, report-based statement verification , we train a report latent block and a statement verifier to judge whether each statement, a sentence about the image, is true given the report. Using an LLM, we construct a statement set for each report, in which single-detail counterfactuals and statements from other reports provide detailed supervi-sion that report-level matching rarely offers. In the second stage, vision-language statement verification , we train a vi-sual model to predict the report latents of the first stage from multi-sequence MRI. The visual model is trained with both latent alignment and the statement verifier, enabling free-text statement verification from images at inference. Current zero-shot evaluations mainly test whether a find-ing is present, and benchmarks with edited statements are limited to negation or chest X-rays [1, 31]. We intro-duce MR-RATE-cFact, a counterfactual zero-shot bench-mark that evaluates whether a VLM can distinguish report finding statements from counterfactuals that alter a single clinical attribute: existence, laterality, location, signal, or size. Evaluations on MR-RATE-cFact and across zero-shot and downstream tasks validate the effectiveness of STAVL-MR and the transferability of its visual representations. Fur-ther analyses support the role of statement verification in distinguishing clinically meaningful textual differences. Our contributions are summarized as follows: • We propose STAVL-MR , a novel vision-language frame-work for brain MRI that transfers report-based statement verification to multi-sequence images, enabling zero-shot free-text inference. • We introduce MR-RATE-cFact , a counterfactual zero-shot benchmark of finding and counterfactual statements from MR-RATE reports. • We demonstrate improved counterfactual discrimination and strong zero-shot performance, with transferable vi-sual representations for extensive downstream tasks. 
+
+## 2. Related Work 
+
+2.1. Vision-Language Models for Medical Imaging 
+
+Contrastive pretraining on paired radiology reports started with chest X-rays [8, 63, 80] and was extended to 3D CT [6, 23], while BiomedCLIP [79] and ConceptCLIP [43] were pretrained on figure-caption pairs from biomedical lit-erature. Later work aligned text with image regions [27, 45, 46, 67] and anatomical structures [59], or added super-vision from extracted labels and entities [69, 71]. Gen-erative VLMs, such as RadFM [72] for radiology and MedGemma [56, 57] for general medicine, coupled a vi-sion encoder with a large language model (LLM) to cover diverse tasks. For brain MRI, Prima [37] contrasted each study with a summary of its report, written by an LLM as a list of abnormal findings, and HLIP [81] introduced an efficient hierarchical attention for studies that comprise multiple se-quences. ItemizedCLIP [38] matched each itemized finding of a report to its own visual evidence, and brat [30] aligned report sentences with multiple query-based embeddings ex-tracted from MRI volumes. These brain MRI VLMs relied on contrastive supervision and remained insensitive to the details of a report, such as the laterality, location, signal, size or existence of a finding, which STAVL-MR addresses through statement-level report supervision. 
+
+2.2. Self-Supervised Learning for Medical Imaging 
+
+Self-supervised learning on 3D medical images alone yields fine-grained representations that transfer well to down-stream tasks [54, 73, 74, 82]. Recent foundation models were pretrained at scale: BrainIAC [60] with contrastive learning, Triad [68] with masked image modeling and text-guided distribution alignment, and NeuroVFM [32] and Neuro-JEPA [26] with the joint-embedding prediction of V-JEPA 2 [3]. STAVL-MR also builds on V-JEPA 2 but, un-like these models, jointly encodes the multiple sequences of a study as channels of a unified input. 
+
+2.3. Textual Counterfactuals for VLMs 
+
+VLMs often failed to separate captions that differed in an attribute, a relation, word order or negation [2, 24, 62, 78], motivating training with minimally edited or negated tex-tual counterfactuals [2, 47, 78]. Medical applications used such counterfactuals for training [1, 31, 66] or judged them true or false given the image [39, 40], mostly in chest imaging and with an emphasis on negation. STAVL-MR makes statement verification the pretraining objective for brain MRI, with counterfactuals covering diverse attributes beyond negation. 2(a) Statement Set Construction    
+
+> Radiology report
+> LLM extraction
+> Report statements
+> Finding There is a 7 mm T2 hypointense fibroma in the right parietal region.
+> Absence No intracranial space-occupying lesion is detected.
+> Normal The brainstem is normal.
+> finding statements
+> Finding detail expansion
+> Full
+> There is a 7 mm fibroma in the right parietal region. − sequence / signal
+> There is a fibroma in the right parietal region. Finding + location
+> There is a fibroma. Finding only
+> one-attribute edits
+> Cross-report statements
+> The brainstem is normal.
+> learnable queries
+
+(c) Stage 2: Vision-Language Statement Verification 
+
+Report Latent Block Report statements 
+
+(b) Stage 1: Report-Based Statement Verification  
+
+> Report statements
+
+Report Latent Block There is a 7 mm T2 hypointense fibroma in the right parietal region.          
+
+> No intracranial space-occupying lesion is detected. Text
+> Encoder Report
+> Resampler
+> [4 levels]
+> There is a 7 mm T2 hypointense fibroma
+> in the right parietal region.
+> Counterfactual statements
+> Existence · Laterality · Location
+> Signal · Size
+> Other training reports
+> + 500-finding vocabulary
+> There is a 7 mm T2 hypointense
+> fibroma in the left parietal region. axial LLM judgment against Y
+> True The brainstem is normal.
+> False
+> Uncertain → discard
+> Vision
+> Encoder Visual
+> Resampler
+> There is a 7 mm T2 hyperintense
+> fibroma in the right parietal region. There is hemorrhage
+> in the pons. LLM judgement
+> Only keep False statments against Y sagittal
+> 5 sequences
+> 3D MRI
+> Balance True / False within each class
+> Finding · Absence · Normal · Laterality · Location · Signal · Size
+> → Statement set ,
+> learnable queries T1, T1C, T2,
+> FLAIR, SWI coronal
+> Learnable
+> Statement
+> Verifier
+> Statement
+> Statement
+> Verifier
+> Statement
+> Frozen
+
+Figure 2. The overall framework of STAVL-MR. (a) Statement set construction: an LLM extracts report statements and writes their counterfactuals, and statements from other reports are added. (b) Stage 1, report-based statement verification, learns to verify statements against radiology reports, encoding findings and their clinical attributes into a latent representation. (c) Stage 2, vision-language statement verification, trains a multi-sequence MRI encoder to predict this representation and evaluate statements using the frozen statement verifier. 
+
+## 3. Method 
+
+3.1. Problem Formulation 
+
+Let X denote a multi-sequence brain MRI study and Y its corresponding radiology report. An LLM extracts n report statements from Y , forming R = {r1, . . . , r n}. These statements and their textual counterfactuals provide the ba-sis for constructing a verifiable statement set S for each study. Each statement s ∈ S is labeled ys ∈ { 0, 1}, indi-cating whether it is true (1) or false (0) for Y . The goal is to preserve clinically meaningful distinctions between state-ments across report and MRI representations. STAVL-MR predicts p(ys | X, s ), the probability assigned to label ys
+
+for statement s given the MRI study X. Figure 2 illustrates the overall framework. 
+
+3.2. Statement Set Construction 
+
+Report statements. There are three types of report state-ments: finding statements that assert a radiologic finding, 
+
+absence statements that deny one, and normal statements about normal anatomy. Brain MRI findings are often com-plex statements with extensive detail of findings. The LLM therefore rewrites each finding statement at four levels of detail: the full sentence; the sentence without sequence and signal descriptors; the finding with its location; and the find-ing alone. 
+
+Counterfactual statements. From each finding statement of the report, the LLM writes one-attribute edits of five types: existence , laterality , location , signal , and size when the statement specifies that attribute. An edit is kept only when the LLM judges it false against the full report. 
+
+Finding vocabulary and cross-report sampling. State-ments from other reports are chosen to cover a wide range of findings while keeping common findings common. We define a finding vocabulary by letting the LLM mine the named findings in all reports and merge synonyms into canonical names, and keep the 500 most frequent names. For each report we draw six types of cross-report statements from training reports: a finding placed in a structure this re-port calls normal; a finding that this report negates; a find-ing with the same name and location; a normal or absence statement; a statement with a finding chosen from the vo-cabulary; and such a statement written as a negation. Vo-cabulary findings are drawn with probability proportional to the square root of their frequency. An LLM labels drawn cross-report statements as true, false, or uncertain against the report; uncertain statements are dropped. 
+
+Balanced training statement set. Statements are grouped into seven classes: the finding , absence and normal classes, and the laterality , location , signal and size counterfactual classes; existence counterfactuals fall into the absence or normal class. We balance true and false statements by class to prevent the model from learning truthfulness shortcuts from the statement wording. Full details of statement set construction are available in the Supplementary material. 
+
+3.3. Stage 1: Report-Based Statement Verification 
+
+Report latent block. The report latent block produces a report latent representation Z from the report statements 
+
+R using the text encoder ft and report resampler gt. The 3text encoder ft [53] maps each report statement ri to an embedding ti = MeanPool( ft(ri)) ∈ Rd. The report statements are represented as T = [ t1, . . . , tn]⊤ ∈ Rn×d,where d is the embedding dimension. The report resam-pler gt aggregates T using m learnable queries Qt [34] as the initial query representations. It consists of two Trans-former decoder blocks [10, 65], collectively denoted by D.Each block applies non-causal multi-head self-attention to the query representations, followed by multi-head cross-attention to the key/value features and a feed-forward net-work. With T as the key/value features, the resampler pro-duces Z = gt(Qt, T) ∈ Rm×d. The visual resampler gv
+
+and statement verifier h, described below, use the same de-coder architecture with separate parameters. 
+
+Report-based statement verification. The report latent representation Z provides the context for verifying each statement s. The shared text encoder ft encodes s into to-ken embeddings Hs = ft(s) ∈ Rℓ×d, where ℓ is the num-ber of text tokens in s. The statement verifier h employs the decoder architecture D, with Hs as the initial query repre-sentations and Z as keys and values. The decoder output is mean-pooled and passed to an MLP head to produce a scalar logit, which a sigmoid converts into the probability 
+
+p(1)  
+
+> s
+
+that s is true according to the report: 
+
+p(1)  
+
+> s
+
+= σ(MLP(MeanPool( h(Hs, Z)))) . (1) where σ denotes the sigmoid function. For loss aggregation, we use seven classes: the three statement and four attribute classes (laterality, location, sig-nal, and size). Training in Stage 1 minimizes binary cross-entropy, averaged within each loss group and then equally across the groups present in the minibatch: 
+
+L(1) verify = − 1
+
+|G| ∑︂ g∈G 
+
+1
+
+|B g |∑︂ s∈B g[︁ 
+
+ys log p(1)  
+
+> s
+
++ (1 − ys) log(1 − p(1)  
+
+> s
+
+)]︁ ,
+
+(2) where G is the set of loss groups g present in the minibatch and Bg contains the statement instances assigned to g. The Stage 1 objective is 
+
+Lstage1 = L(1) verify . (3) After pretraining, ft, gt, and h are frozen in Stage 2. 
+
+3.4. Stage 2: Vision-Language Statement Verifica-tion 
+
+MRI input preparation. Brain MRI sequences pro-vide complementary information about a finding, and its visibility can vary across orientations. Here, we select T1-weighted, T2-weighted (T2), fluid-attenuated inversion recovery (FLAIR), and susceptibility-weighted imaging (SWI) sequences. T1-weighted scans are further separated into non-contrast (T1) and contrast-enhanced (T1C) inputs. Each study is represented in three views (axial, sagittal, and coronal), with five channels per view arranged in the fixed order T1 , T1C , T2 , FLAIR , and SWI . Acquisitions matching the target orientations are used when available, with miss-ing views extracted from a selected source volume of the same sequence. The selected volumes are registered to a common MNI atlas space [18, 19] and missing sequences are represented by zero-filled channels. 
+
+Visual encoding and latent prediction. The shared vi-sion encoder fv is initialized from V-JEPA 2 [3], with its pretrained RGB patch-embedding weights replicated across five input channels, one per MRI sequence, and scaled by 
+
+3/5. It processes each of the three views independently, and the resulting visual token sequences are concatenated into V ∈ R3nv ×dv along the token dimension: 
+
+V = Concat( fv (Xaxi ), f v (Xsag ), f v (Xcor )) , (4) where nv is the number of tokens per view and dv is the visual feature dimension. A linear projection layer W maps V from feature di-mension dv to the report embedding dimension d. The pro-jected visual tokens are then passed to the visual resampler 
+
+gv , which uses m queries Qv to predict the corresponding report latent representation ˆZ:
+
+˜V = W (V), ˆZ = gv (Qv , ˜V) ∈ Rm×d. (5) 
+
+gv follows the decoder D with separately initialized Trans-former blocks, followed by layer normalization. Its train-able queries Qv are initialized from the Stage 1 report queries Qt.
+
+Training objectives. Stage 2 jointly optimizes vision-language alignment and statement verification. The align-ment loss measures the mean cosine distance between cor-responding latent tokens in the predicted representation ˆZ
+
+and the report latent representation Z:
+
+Lalign (ˆZ, Z) = 1
+
+m
+
+> m
+
+∑︂ 
+
+> j=1
+
+(︄ 
+
+1 − ˆz⊤ 
+
+> j
+
+zj
+
+∥ˆzj ∥2∥zj ∥2)︄ , (6) where ˆzj and zj are the j-th latent token vectors of ˆZ and 
+
+Z, respectively. This prediction in representation space is conceptually similar to VL-JEPA [12]. For statement verification, the frozen statement verifier 
+
+h predicts p(2)  
+
+> s
+
+= σ(h(Hs, ˆZ)) , and L(2) verify measures the group-averaged binary cross-entropy in Eq. 2. Gradients from this loss propagate through h to update fv , W , and gv .The overall Stage 2 objective is 
+
+Lstage2 = Lalign + L(2) verify . (7) 
+
+Zero-shot inference. For a multi-sequence brain MRI study X and any free-text statement s, the predicted report 4latent representation ˆZ (Eq. (5)) and the statement token embeddings Hs = ft(s) give the probability that s is true as p(ys=1 | X, s ) = σ(︁ h(Hs, ˆZ))︁ .
+
+3.5. Counterfactual Zero-shot Benchmark 
+
+Common finding-classification zero-shot benchmarks pri-marily access the presence of findings with prompt (“There is [finding].”). They do not test whether a model correctly reads the details that radiology reports state, even though a one-word edit of a side, site, signal or size significantly changes the meaning of a finding. Therefore, we introduce the zero-shot counterfactual benchmark ( cFact ), in which each finding statement s and its LLM-generated counter-factuals s′ (Sec. 3.2) are evaluated. cFact can be measured for any model with a score ϕ(X, s ) used for zero-shot given an image X and free-text statement s. For cFact on MR-RATE ( MR-RATE-cFact ), we use finding statements of R
+
+from the test split as S, and generate counterfactual types 
+
+a ∈ { existence, laterality, location, signal, size }. Let S′ 
+
+> a
+
+be the set of counterfactual statements of type a and Sa be the set of finding statements used to generate S′
+
+> a
+
+. cFact reports two scores for each a: (1) the pooled area under the ROC curve (AUROC) defined as AUROC a = Pr (︁ ϕ(Xs, s ) >ϕ(Xs′ , s ′))︁ over s ∈ S a and s′ ∈ S ′
+
+> a
+
+, and (2) the accuracy on Sa ∪ S ′ 
+
+> a
+
+at a single per-model threshold τ ⋆, chosen to maximize the balanced accuracy between S =⋃︁ a Sa and 
+
+S′ =⋃︁ a S′ 
+
+> a
+
+(Youden’s J statistic); we also report the ac-curacy on S, the share of all finding statements accepted at 
+
+τ ⋆.
+
+## 4. Experiments 
+
+4.1. Datasets 
+
+Training dataset. MR-RATE [20] is a public dataset pair-ing multi-sequence MRI studies with radiology reports. We follow the official patient-level split, with 88,568 training, 3,764 validation, and 5,550 test studies retained after pre-processing. The officially released labels for 37 findings are used for zero-shot and downstream classification. 
+
+Evaluation datasets. For external dataset evaluations, we follow the training settings and data splits from Neuro-JEPA [26]. BIND-MGH [41] is used for zero-shot clas-sification of 15 findings on its test split of 4,257 clinical brain MRI sessions. The Alzheimer’s Disease Neuroimag-ing Initiative (ADNI) [48] provides longitudinal MRI for Alzheimer’s disease (AD) versus cognitively normal (CN) classification, with 244 test scans from the ADNI1 sub-set. UCSF-PDGM [9] contains preoperative glioma MRI for isocitrate dehydrogenase (IDH) mutation prediction and overall survival prediction, with 246 training, 124 valida-tion, and 125 test patients. Input sequences comprise T1 and T2 for ADNI and the available T1, T1C, T2, FLAIR, and SWI sequences for BIND-MGH and UCSF-PDGM. 
+
+4.2. Evaluation Metrics 
+
+For multi-label tasks, we report macro-averaged metrics. For classification tasks, we measure AUROC. Overall sur-vival prediction is evaluated with the concordance index (C-index). Report generation is assessed for lexical agreement and clinical fidelity. Natural language generation (NLG) metrics include BLEU-1, BLEU-4 [44], and METEOR [4], and clinical fidelity is measured with macro precision, re-call, F1, and CRG score [22] from the official MR-RATE pathology labeler [20]. We further introduce statement met-rics , for which an LLM judge evaluates the generated re-port against the ground-truth report, giving (1) the F1 of findings, which, like the MR-RATE labeler, measures only whether findings are present but over an open vocabulary, the recall of findings stated with the correct (2) location or with (3) all details, and (4) the counterfactual rate , defined as the share of ground-truth findings for which the generated report states a counterfactual. Exact details are available in supplementary material. 
+
+4.3. Implementation Details 
+
+The text encoder ft is initialized from MPNet (“all-mpnet-base-v2”) [53], and the vision encoder fv from V-JEPA 2 ViT-L [3]. We set dv = 1024 , d = 768 and m = 32 ,and gt, gv and h each contain two Transformer blocks. All volumes are aligned to the ICBM 2009c template [18, 19] and cropped or padded to 264 × 256 × 256 voxels per view. Pretraining uses 8 NVIDIA H200 GPUs for Stage 1 and 16 for Stage 2. We use Qwen3.8-27B [50] for statement construction and statement metrics. For report generation, the encoder tokens are passed through an MLP connector to Qwen3-4B-Instruct [76] fine-tuned with LoRA [25]. Fur-ther details are provided in the supplementary material. 
+
+4.4. Baselines 
+
+For zero-shot evaluation, the baselines comprise gener-ative VLMs (RadFM [72] and MedGemma 1.5 [56]), models pretrained on 2D image-caption pairs (Biomed-CLIP [79] and ConceptCLIP [43]), and models pretrained on 3D image-report pairs (brat [30], Prima [37], HLIP [81], and ItemizedCLIP [38]). In addition, downstream tasks include self-supervised models pretrained on 3D MRI (BrainIAC [60], Triad [68], Neuro-JEPA [26], and Neu-roVFM [32]). All baselines are evaluated with their offi-cial pretrained weights, and brat-Multimodal is selected to support multi-sequence inputs. Prima, HLIP, and ItemizedCLIP were pretrained on UM-220K [37] with approximately 220,000 brain MRI studies and over 5.6 million volumes, whereas our preprocessed MR-RATE cohort contains 97,882 studies and 705,254 vol-umes. We therefore train and evaluate Prima, HLIP, and ItemizedCLIP using MR-RATE, enabling direct compari-son. Retraining follows the official implementations and 5Figure 3. Counterfactual zero-shot benchmark on the MR-RATE test set (MR-RATE-cFact). Pooled AUROC (bars, with 95% bootstrap confidence intervals over studies) and threshold-based accuracy (diamonds) for distinguishing finding statements from each type of coun-terfactual. The threshold is set per model to maximize the balanced accuracy between all finding statements and all counterfactuals; the leftmost column shows the share of finding statements accepted at this threshold. Table 1. Zero-shot classification results. The best and second-best results are shown in bold and underlined, respectively.                                                       
+
+> MR-RATE BIND-MGH ADNI
+> Method 37 findings 15 findings Cerebral atr. Alzheimer’s
+> Official pretrained weights
+> Generative VLMs
+> RadFM [72] 0.482 0.494 0.493 0.391 MedGemma 1.5 [56] 0.637 0.582 0.626 0.522
+> 2D contrastive VLMs
+> BiomedCLIP [79] 0.525 0.568 0.533 0.465 ConceptCLIP [43] 0.502 0.549 0.651 0.648
+> 3D contrastive VLMs
+> brat [30] 0.398 0.485 0.404 0.400 Prima [37] 0.563 0.594 0.552 0.474 HLIP [81] 0.769 0.671 0.686 0.578 ItemizedCLIP [38] 0.785 0.711 0.672 0.639 Trained on MR-RATE Prima [37] 0.464 0.495 0.483 0.536 HLIP [81] 0.747 0.604 0.551 0.545 ItemizedCLIP [38] 0.766 0.603 0.639 0.600
+> STAVL-MR (Ours) 0.835 0.691 0.741 0.689
+
+adheres as closely as possible to the official settings. 
+
+## 5. Results 
+
+5.1. Zero-shot Evaluation 
+
+For zero-shot classification of findings, we use the ques-tion prompt “Is there [finding]?” for generative VLMs, and use the positive prompt “There is [finding].” for all other VLMs. For 37 MR-RATE and 15 BIND-MGH labels, the labels were used as findings. For ADNI AD/CN classifica-tion, we used “cerebral atrophy” and “Alzheimer’s disease”. Table 1 shows that STAVL-MR achieves the highest AU-ROC on MR-RATE and ADNI tasks and the second-highest 
+
+Table 2. Downstream performance on classification and survival prediction tasks. ∗: Results from [26].                                                           
+
+> MR-RATE ADNI UCSF-PDGM Method 37 findings AD vs. CN IDH Survival Official pretrained weights
+> 3D SSL models
+> BrainIAC [60] 0.752 0.874 0.834 ∗0.662 ∗
+> Triad [68] 0.765 0.814 0.786 0.603 Neuro-JEPA-B [26] 0.838 0.883 ∗0.955 ∗0.715 ∗
+> Neuro-JEPA-L [26] 0.839 0.904 0.963 ∗0.720 ∗
+> NeuroVFM [32] 0.839 0.738 0.857 ∗0.711 ∗
+> 3D contrastive VLMs
+> brat [30] 0.763 0.707 0.852 0.688 Prima [37] 0.814 0.672 0.874 0.706 HLIP [81] 0.884 0.821 0.890 0.725 ItemizedCLIP [38] 0.864 0.709 0.877 0.655 Trained on MR-RATE Prima [37] 0.804 0.525 0.729 0.582 HLIP [81] 0.845 0.639 0.800 0.599 ItemizedCLIP [38] 0.833 0.645 0.798 0.662
+> STAVL-MR (Ours) 0.890 0.879 0.967 0.768
+
+score on BIND-MGH. These results suggest that statement verification provides useful supervision for associating MRI findings with their clinical descriptions. 
+
+5.2. MR-RATE-cFact 
+
+Figure 3 reports the counterfactual zero-shot benchmark on the MR-RATE test set (MR-RATE-cFact). For ϕ(X, s ), we use p(ys=1 | X, s ) for STAVL-MR and the image-text co-sine similarity for contrastive VLMs. STAVL-MR distin-guishes report statements from every counterfactual type, achieving markedly higher AUROC across all types com-pared to baseline models. With a single decision thresh-old per model, STAVL-MR accepts 82.0% of the true find-6Table 3. Quantitative results for downstream report generation on MR-RATE.                                                                                                                                                                
+
+> MR-RATE labeler NLG metrics Statement metrics (Sec. 4.2) Method CRG F1 Precision Recall BLEU-1 BLEU-4 METEOR F1 Location ↑Full details ↑Counterfact. ↓
+> Official pretrained weights
+> 3D SSL models
+> BrainIAC [60] 0.365 0.053 0.148 0.044 0.318 0.169 0.180 0.104 0.047 0.042 0.433 Triad [68] 0.378 0.061 0.146 0.044 0.428 0.281 0.248 0.142 0.068 0.061 0.429 Neuro-JEPA-B [26] 0.406 0.137 0.219 0.114 0.438 0.276 0.243 0.214 0.109 0.093 0.319 Neuro-JEPA-L [26] 0.405 0.145 0.273 0.119 0.439 0.279 0.245 0.217 0.109 0.095 0.320 NeuroVFM [32] 0.419 0.154 0.257 0.123 0.455 0.294 0.254 0.252 0.129 0.115 0.326
+> 3D contrastive VLMs
+> brat [30] 0.361 0.036 0.086 0.025 0.425 0.278 0.245 0.091 0.043 0.039 0.497 Prima [37] 0.407 0.093 0.173 0.077 0.465 0.303 0.259 0.206 0.108 0.097 0.352 HLIP [81] 0.444 0.188 0.280 0.154 0.480 0.308 0.263 0.304 0.161 0.140 0.286 ItemizedCLIP [38] 0.422 0.178 0.313 0.139 0.458 0.293 0.254 0.276 0.142 0.124 0.313 Trained on MR-RATE Prima [37] 0.400 0.075 0.137 0.063 0.454 0.297 0.255 0.177 0.087 0.079 0.366 HLIP [81] 0.415 0.114 0.199 0.093 0.472 0.303 0.256 0.229 0.129 0.116 0.324 ItemizedCLIP [38] 0.419 0.126 0.207 0.103 0.455 0.294 0.253 0.241 0.127 0.114 0.334
+> STAVL-MR (Ours) 0.470 0.223 0.297 0.190 0.483 0.303 0.260 0.335 0.193 0.169 0.252
+
+ing statements while rejecting most counterfactual state-ments, whereas the baselines struggle to separate the two sets. These results indicate that contrastive pretraining fails to capture the details of the findings, which statement veri-fication pretraining learns explicitly. 
+
+5.3. Downstream Evaluation 
+
+Classification across datasets. Downstream classification results are summarized in Tab. 2. For MR-RATE labels, a linear probe is trained on pooled visual features from the frozen encoder. STAVL-MR achieves the highest macro-AUROC, supporting the effectiveness of the pretrained vi-sion encoder in capturing visual information for individual findings. For ADNI and UCSF-PDGM tasks, we follow the setup from Neuro-JEPA [26] and train ADNI classification with the NACC [5] dataset and fine-tune the vision encoder with an attentive-pooling head. STAVL-MR achieves the highest IDH AUROC across all baselines, and trails only Neuro-JEPA-B/L for the ADNI task. 
+
+Overall survival prediction. Table 2 also reports overall survival prediction on the external UCSF-PDGM dataset, where STAVL-MR achieves the highest C-index. Together, the IDH and survival results on UCSF-PDGM suggest the potential clinical utility of STAVL-MR visual representa-tions. 
+
+Radiology report generation. Table 3 shows report gen-eration metrics on the MR-RATE test set. STAVL-MR achieves the highest CRG and label F1, alongside the best statement metrics and the lowest counterfactual rate. The improvements are consistent for clinical and statement met-rics. All encoders use their native image tokens, except STAVL-MR and the official HLIP, whose native grids are mean-pooled by 2×2×2 to a median of about 4.2k tokens, fewer than the native tokens of ItemizedCLIP (8.2k). Since all other settings are identical, the results indicate that the visual representations of STAVL-MR encode more accurate information on findings and their detailed attributes, leading to fewer contradictions of the reference report. 
+
+5.4. Analysis 
+
+Report embedding analysis. For each model, we project the text embeddings of finding statements from the MR-RATE test set that each describe a single anatomical re-gion on one side with t-SNE (Fig. 4). We sample up to 100 left-sided and 100 right-sided sentences from each of 10 representative anatomical locations and the remaining loca-tions ( other locations ), and 1,100 non-lateralized sentences. Left and right-sided sentences largely overlap for HLIP and ItemizedCLIP, whereas STAVL-MR separates them while keeping sentences of the same location grouped. 
+
+Visualization. We visualize the regions that support a state-ment with token-level Grad-CAM [58] of each model’s score (Fig. 5). The map of STAVL-MR for a statement of bilateral parietal T2 hyperintense foci lies at the correct lo-cations. The map vanishes when the location or the signal is edited, meaning STAVL-MR separates the statement from its counterfactuals in both its maps and scores. In contrast, HLIP and ItemizedCLIP give poorly localized maps for all three statements, and their cosine scores barely change. Full details are available in supplementary material. 7t-SNE of sentence embeddings  HLIP 
+
+> t-SNE 1 t-SNE 2
+
+ItemizedCLIP STAVL-MR (Ours) 
+
+> Left sents. Right sents. Non-lateralized sents. Frontal lobe Parietal lobe Temporal lobe Occipital lobe Deep WM Deep gray nuclei Ventricles Cerebellum Brainstem Extra-axial & CSF Other locations
+
+Figure 4. t-SNE of finding sentence embeddings. Points are finding sentences from the MR-RATE [20] test set, colored by anatomical location; shaded regions enclose left- and right-sided sentences. Table 4. Ablation study of STAVL-MR. All variants use V-JEPA 2 [3] as the vision encoder. ✓ indicates an included component. 
+
+Setting Vision encoder Three-view concat. Stage 1 Stage 2 Zero-shot Linear probing Report generation 
+
+Lverify Lalign MR-RATE BIND-MGH MR-RATE CRG Statement F1 Full details (a) ✓ – – 0.818 0.376 0.138 0.060 (b) ✓ ✓ – – 0.822 0.378 0.141 0.058 (c) ✓ ✓ ✓ ✓ 0.827 0.690 0.887 0.447 0.300 0.143 (d) ✓ ✓ ✓ ✓ 0.803 0.683 0.881 0.469 0.333 0.165 
+
+STAVL-MR ✓ ✓ ✓ ✓ ✓ 0.835 0.691 0.890 0.470 0.335 0.169 MRI image
+(FLAIR)               
+
+> Original finding
+> statement
+> R
+> RL
+> Original finding statement
+> There are subcortically located and periventricular white matter non-enhancing T2 hyperintense foci in the bilateral parietal lobes, atypical for a demyelinating pattern, pathological but nonspecific for this age.
+> Location
+> counterfactual
+> bilateral parietal lobes
+> bilateral occipital lobes
+> R
+> Signal
+> counterfactual
+> T2 hyperintense
+> T2 hypointense
+> R
+> HLIP
+> Score: 0.469
+> Score: 0.439
+> Score: 0.462
+> ItemizedCLIP STAVL-MR
+> LRLR
+> Score: 0.570
+> Score: 0.875
+> LRLR
+> Score: 0.544
+> Score: 0.118
+> LRLR
+> Score: 0.613
+> Score: 0.002
+> L
+> L
+> L
+> 1
+> 0
+
+Figure 5. Visualization of Grad-CAM maps. Grad-CAM for an original finding statement and two of its counterfactuals on the same FLAIR slice. Each model’s maps are scaled by the 99th percentile of the map for the original statement over the whole volume and clipped at 1. Overlay opacity is 0.7 times the scaled value. Scores are the predicted probability for STAVL-MR and the image-text cosine similarity for HLIP and ItemizedCLIP. 
+
+5.5. Ablation Study 
+
+Table 4 presents an ablation study evaluating the effective-ness of the key components of STAVL-MR. All settings used V-JEPA 2 [3] with its RGB patch embedding expanded to five MRI sequence channels, and (a) served as the base-line without report supervision. Three-view concatenation in (b) improved performance, consistent with the varying visibility of MRI findings across axial, sagittal, and coronal orientations. Without Lalign (Eq. 6), setting (c) showed lower perfor-mance, particularly in report generation. This suggests that aligning visual and report representations preserved the in-formation needed to describe findings and their clinical at-tributes. Omitting Lverify (Eq. 2) in setting (d) reduced clas-sification performance, suggesting that explicit statement supervision improved clinical distinctions encoded in vi-sual features beyond representation alignment alone. The full model achieved the best performance across all eval-uated tasks, supporting the complementary roles of multi-view input, report representation alignment, and statement supervision. 
+
+## 6. Conclusion 
+
+We present STAVL-MR, a novel vision-language frame-work for brain MRI that learns to verify statements against radiology reports and transfers this ability to multi-sequence images. Training on statement sets built from report statements, their single-attribute counterfactuals, and statements from other reports enables STAVL-MR to capture clinical details, outperforming contrastive VLMs across all counterfactual types on our MR-RATE-cFact benchmark. STAVL-MR also achieves strong zero-shot classification on MR-RATE and external datasets, and its visual representations transfer to downstream classification, survival prediction, and report generation with fewer con-tradictions. These results suggest statement verification as 8an effective pretraining objective for clinically detailed vi-sual representations. 
+
+Limitations and future work. STAVL-MR is trained only on brain MRI with five sequences and does not use other sequences such as diffusion-weighted imaging. Statement sets and MR-RATE-cFact are built with an LLM from a single dataset and may contain labeling errors. Future work will apply statement verification pretraining to other imag-ing modalities, such as CT and chest X-ray. 
+
+## LLM Usage Statement 
+
+Large language models were used for manuscript prepara-tion, code assistance, report processing, and evaluation as described below. 
+
+Writing. GPT-6 Astra (OpenAI) and Claude Fable 5.2 (An-thropic) were used to refine the grammar, wording, and or-ganization of author-written text. The authors reviewed and revised the suggestions and verified the scientific claims and references. 
+
+Figures and code. The same tools were used to assist with plotting scripts and portions of the training and evaluation code. The authors reviewed the assisted code and executed the experiments. 
+
+Report processing. Qwen3.8-27B was used to extract and rewrite report statements, generate single-attribute counter-factuals, construct a canonical finding vocabulary, and as-sign truth labels to candidate statements based on the cor-responding reports. These procedures are described in the method section. 
+
+Report generation. Qwen3-4B-Instruct was used as the report generation decoder, connected to the visual encoder through an MLP connector and fine-tuned with LoRA. Training details are provided in the implementation section and supplementary material. 
+
+Report evaluation. Qwen3.8-27B was used as an LLM judge to assess finding agreement, preservation of clinical attributes, and counterfactual errors in generated reports. The official MR-RATE pathology labeler (Qwen3.5-35B-A3B) was used to extract pathology labels from generated reports for label-based evaluation. These procedures are de-scribed in the evaluation section. The authors take responsibility for the final manuscript, implementation, and reported results. 
+
+## References 
+
+[1] Ali Abbasi, Mehdi Taghipour, and Rahmatollah Beheshti. NAST: Improving negation handling in medical vision– language models through negation-aware selective training. In Machine Learning for Healthcare Conference , pages 1– 29, 2026. 2 [2] Kumail Alhamoud, Shaden Alshammari, Yonglong Tian, Guohao Li, Philip HS Torr, Yoon Kim, and Marzyeh Ghas-semi. Vision-language models do not understand negation. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 29612–29622, 2025. 2[3] Mahmoud Assran, Adrien Bardes, David Fan, Quentin Gar-rido, Russell Howes, Mojtaba Komeili, Matthew Muckley, Ammar Rizvi, Claire Roberts, Koustuv Sinha, et al. V-JEPA 2: Self-supervised video models enable understanding, prediction and planning. arXiv preprint arXiv:2506.09985 ,2025. 2, 4, 5, 8, 7 [4] Satanjeev Banerjee and Alon Lavie. METEOR: An auto-matic metric for MT evaluation with improved correlation with human judgments. In Proceedings of the ACL Workshop on Intrinsic and Extrinsic Evaluation Measures for Machine Translation and/or Summarization , pages 65–72. Associa-tion for Computational Linguistics, 2005. 5 [5] D. L. Beekly, E. M. Ramos, G. van Belle, W. Deitrich, A. D. Clark, M. E. Jacka, W. A. Kukull, and NIA-Alzheimer’s Dis-ease Centers. The national alzheimer’s coordinating center (nacc) database: An alzheimer disease database. Alzheimer Disease and Associated Disorders , 18(4):270–277, 2004. 7, 9[6] Louis Blankemeier, Ashwin Kumar, Joseph Paul Cohen, Ji-aming Liu, Longchao Liu, Dave Van Veen, Syed Jamal Saf-dar Gardezi, Hongkun Yu, Magdalini Paschali, Zhihong Chen, et al. Merlin: A computed tomography vision– language foundation model and dataset. Nature , 652(8112): 1318–1328, 2026. 1, 2 [7] Maurits Bleeker, Mariya Hendriksen, Andrew Yates, and Maarten de Rijke. Demonstrating and reducing shortcuts in vision-language representation learning. Transactions on Machine Learning Research , 2024. 2 [8] Benedikt Boecking, Naoto Usuyama, Shruthi Bannur, Daniel C. Castro, Anton Schwaighofer, Stephanie Hyland, Maria Wetscherek, Tristan Naumann, Aditya Nori, Javier Alvarez-Valle, et al. Making the most of text semantics to improve biomedical vision–language processing. In Euro-pean Conference on Computer Vision , pages 1–21, 2022. 2 [9] Evan Calabrese, Javier E. Villanueva-Meyer, Jeffrey D. Rudie, Andreas M. Rauschecker, Ujjwal Baid, Spyridon Bakas, Soonmee Cha, John T. Mongan, and Christopher P. Hess. The University of California San Francisco preopera-tive diffuse glioma MRI (UCSF-PDGM). The Cancer Imag-ing Archive, 2022. Dataset, version 5. 5, 6, 9 [10] Nicolas Carion, Francisco Massa, Gabriel Synnaeve, Nicolas Usunier, Alexander Kirillov, and Sergey Zagoruyko. End-to-end object detection with transformers. In European Confer-ence on Computer Vision , pages 213–229, 2020. 4 [11] Pierre Chambon, Jean-Benoit Delbrouck, Thomas Sounack, Shih-Cheng Huang, Zhihong Chen, Maya Varma, Steven QH Truong, Chu The Chuong, and Curtis P. Langlotz. CheXpert Plus: Augmenting a large chest X-ray dataset with text ra-diology reports, patient demographics and additional image formats. arXiv preprint arXiv:2405.19538 , 2024. 1 [12] Delong Chen, Mustafa Shukor, Th´ eo Moutakanni, Willy Chung, Lei Yu, Tejaswi Kasarla, Allen Bolourchi, Yann Le-Cun, and Pascale Fung. VL-JEPA: Joint embedding predic-tive architecture for vision-language. In The Fourteenth In-
+
+9ternational Conference on Learning Representations , 2026. 4[13] Zhihong Chen, Yan Song, Tsung-Hui Chang, and Xiang Wan. Generating radiology reports via memory-driven Transformer. In Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing , pages 1439–1449, 2020. 1 [14] Lisong Dai, Jiayu Lei, Fenglong Ma, Zheng Sun, Haiyan Du, Houwang Zhang, Jingxuan Jiang, Jianyong Wei, Dan Wang, Guang Tan, et al. Boosting deep learning for interpretable brain MRI lesion detection through the integration of radiol-ogy report information. Radiology: Artificial Intelligence , 6 (6):e230520, 2024. 2 [15] Surabhi Datta, Morgan Ulinski, Jordan Godfrey-Stovall, Shekhar Khanpara, Roy F. Riascos-Castaneda, and Kirk Roberts. Rad-SpatialNet: A frame-based resource for fine-grained spatial relations in radiology reports. In Proceedings of the Twelfth Language Resources and Evaluation Confer-ence , pages 2251–2260, 2020. 1 [16] Jean-Benoit Delbrouck, Pierre Chambon, Zhihong Chen, Maya Varma, Andrew Johnston, Louis Blankemeier, Dave Van Veen, Tan Bui, Steven Truong, and Curtis Langlotz. RadGraph-XL: A large-scale expert-annotated dataset for entity and relation extraction from radiology reports. In 
+
+Findings of the Association for Computational Linguistics: ACL 2024 , pages 12902–12915, 2024. 1, 2 [17] Benjamin M. Ellingson, Martin Bendszus, Jerrold Boxer-man, Daniel Barboriak, Bradley J. Erickson, Marion Smits, Sarah J. Nelson, Elizabeth Gerstner, Brian Alexander, Gre-gory Goldmacher, et al. Consensus recommendations for a standardized brain tumor imaging protocol in clinical trials. 
+
+Neuro-Oncology , 17(9):1188–1198, 2015. 2 [18] Vladimir Fonov, Alan C. Evans, Kelly Botteron, C. Robert Almli, Robert C. McKinstry, D. Louis Collins, and Brain Development Cooperative Group. Unbiased average age-appropriate atlases for pediatric studies. NeuroImage , 54(1): 313–327, 2011. 4, 5, 2, 8 [19] V. S. Fonov, A. C. Evans, R. C. McKinstry, C. R. Almli, and D. L. Collins. Unbiased nonlinear average age-appropriate brain templates from birth to adulthood. NeuroImage , 47 (Supplement 1):S102, 2009. 4, 5, 2, 8 [20] Forithmus. MR-RATE: A vision-language foundation model and dataset for magnetic resonance imaging. Hugging Face dataset repository Forithmus/MR-RATE , 2026. Dataset. 1, 5, 8, 6, 7, 9 [21] Ibrahim Ethem Hamamci, Sezgin Er, and Bjoern Menze. CT2Rep: Automated radiology report generation for 3D medical imaging. In International Conference on Medi-cal Image Computing and Computer-Assisted Intervention ,pages 476–486, 2024. 1 [22] Ibrahim Ethem Hamamci, Sezgin Er, Suprosanna Shit, Hadrien Reynaud, Bernhard Kainz, and Bjoern Menze. CRG score: A distribution-aware clinical metric for radiology re-port generation. In Medical Imaging with Deep Learning -Short Papers , 2025. 5 [23] Ibrahim Ethem Hamamci, Sezgin Er, Chenyu Wang, Furkan Almas, Ayse Gulnihan Simsek, Sevval Nil Esirgun, Irem Dogan, Omer Faruk Durugol, Benjamin Hou, Suprosanna Shit, et al. Generalist foundation models from a multimodal dataset for 3D computed tomography. Nature Biomedical Engineering , 10(8):1610–1628, 2026. 1, 2 [24] Cheng-Yu Hsieh, Jieyu Zhang, Zixian Ma, Aniruddha Kem-bhavi, and Ranjay Krishna. SugarCrepe: Fixing hackable benchmarks for vision-language compositionality. In Ad-vances in Neural Information Processing Systems , pages 31096–31116, 2023. 2 [25] Edward J Hu, yelong shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. LoRA: Low-rank adaptation of large language models. In In-ternational Conference on Learning Representations , 2022. 5, 6 [26] Haoxu Huang, Long Chen, Jingyun Chen, Jinu Hyun, James Ryan Loftus, Kara Melmed, Daniel Orringer, Jennifer Frontera, Seena Dehkharghani, Arjun Masurkar, et al. Learn-ing sparse latent predictive foundation model for multimodal neuroimaging. arXiv preprint arXiv:2606.14957 , 2026. 2, 5, 6, 7, 8 [27] Shih-Cheng Huang, Liyue Shen, Matthew P. Lungren, and Serena Yeung. GLoRIA: A multimodal global-local repre-sentation learning framework for label-efficient medical im-age recognition. In Proceedings of the IEEE/CVF Interna-tional Conference on Computer Vision , pages 3942–3951, 2021. 1, 2 [28] Saahil Jain, Ashwin Agrawal, Adriel Saporta, Steven QH Truong, Du Nguyen Duong, Tan Bui, Pierre Chambon, Yuhao Zhang, Matthew P. Lungren, Andrew Y. Ng, et al. RadGraph: Extracting clinical entities and relations from radiology reports. In Proceedings of the Neural Informa-tion Processing Systems Track on Datasets and Benchmarks ,2021. 1 [29] Alistair E. W. Johnson, Tom J. Pollard, Seth J. Berkowitz, Nathaniel R. Greenbaum, Matthew P. Lungren, Chih-ying Deng, Roger G. Mark, and Steven Horng. MIMIC-CXR, a de-identified publicly available database of chest radiographs with free-text reports. Scientific Data , 6(1):317, 2019. 1 [30] Maxime Kayser, Maksim Gridnev, Wanting Wang, Max Bain, Aneesh Rangnekar, Avijit Chatterjee, Aleksandr Petrov, Harini Veeraraghavan, and Nathaniel C. Swinburne. brat: Aligned multi-view embeddings for brain MRI analy-sis. In Proceedings of the IEEE/CVF Winter Conference on Applications of Computer Vision , pages 5864–5874, 2026. 2, 5, 6, 7, 4, 8 [31] Hanbin Ko and Chang-Min Park. Bringing CLIP to the clinic: Dynamic soft labels and negation-aware learning for medical analysis. In Proceedings of the IEEE/CVF Con-ference on Computer Vision and Pattern Recognition , pages 25897–25906, 2025. 2 [32] Akhil Kondepudi, Akshay Rao, Chenhui Zhao, Yiwei Lyu, Samir Harake, Soumyanil Banerjee, Jacob Ogle, Rushikesh Joshi, Anna-Katharina Meissner, Xinhai Hou, et al. Health system learning enables generalist neuroimaging models. 
+
+Nature Medicine , 32(8):2831–2837, 2026. 1, 2, 5, 6, 7, 8 [33] Jiayu Lei, Xiaoman Zhang, Chaoyi Wu, Lisong Dai, Ya Zhang, Yanyong Zhang, Yanfeng Wang, Weidi Xie, and 
+
+10 Yuehua Li. Interpretable brain MRI report generation an-chored by lesion topography. IEEE Journal of Biomedical and Health Informatics , 30(7):5935–5950, 2026. 1 [34] Junnan Li, Dongxu Li, Silvio Savarese, and Steven Hoi. BLIP-2: Bootstrapping language-image pre-training with frozen image encoders and large language models. In Pro-ceedings of the 40th International Conference on Machine Learning , pages 19730–19742. PMLR, 2023. 4 [35] Haotian Liu, Chunyuan Li, Yuheng Li, and Yong Jae Lee. Improved baselines with visual instruction tuning. In Pro-ceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 26296–26306, 2024. 6 [36] Ilya Loshchilov and Frank Hutter. Decoupled weight de-cay regularization. In International Conference on Learning Representations , 2019. 2 [37] Yiwei Lyu, Samir Harake, Asadur Chowdury, Soumyanil Banerjee, Rachel Gologorsky, Shixuan Liu, Anna-Katharina Meissner, Akshay Rao, Chenhui Zhao, Akhil Kondepudi, et al. Learning neuroimaging models from health system-scale data. Nature Biomedical Engineering , 10(8):1646– 1658, 2026. 1, 2, 5, 6, 7, 4, 8 [38] Yiwei Lyu, Chenhui Zhao, Soumyanil Banerjee, Shixuan Liu, Akshay Rao, Akhil Kondepudi, Honglak Lee, and Todd C Hollon. Learning complete and explainable visual representations from itemized text supervision. In Proceed-ings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 21110–21120, 2026. 2, 5, 6, 7, 3, 4, 8 [39] Razi Mahmood, Ge Wang, Mannudeep Kalra, and Pingkun Yan. Fact-checking of AI-generated reports. In International Workshop on Machine Learning in Medical Imaging , pages 214–223, 2023. 2 [40] Razi Mahmood, Diego Machado-Reyes, Joy Wu, Parisa Kaviani, Ken C. L. Wong, Niharika D’Souza, Man-nudeep Kalra, Ge Wang, Pingkun Yan, and Tanveer Syeda-Mahmood. Phrase-grounded fact-checking for automatically generated chest X-ray reports. In International Conference on Medical Image Computing and Computer-Assisted Inter-vention , pages 441–452, 2025. 2 [41] Charlotte Maschke, Peter N Hadar, Yicheng Zhang, Jian Li, Gauri Ganjoo, Andrew Hoopes, Alessandro Guazzo, Aditya Gupta, Manohar Ghanta, Bruce Nearing, et al. The brain imaging and neurophysiology dataset of large-scale multi-modal neural data. Scientific Data , 2026. 5, 9 [42] Mashrafi Monon, Umaima Rahman, Asif Hanif, Numan Saeed, and Mohammad Yaqub. Lost in volume: The CT-SpatialVQA benchmark for evaluating semantic-spatial un-derstanding of 3D medical vision–language models. In In-ternational Conference on Medical Image Computing and Computer-Assisted Intervention , pages 162–172, 2026. 2 [43] Yuxiang Nie, Sunan He, Yequan Bie, Yihui Wang, Zhixuan Chen, Shu Yang, Zhiyuan Cai, Linshan Wu, Hongmei Wang, Xi Wang, et al. An explainable biomedical foundation model via large-scale concept-enhanced vision–language pretrain-ing. Nature Biomedical Engineering , pages 1–14, 2026. 2, 5, 6, 4 [44] Kishore Papineni, Salim Roukos, Todd Ward, and Wei-Jing Zhu. BLEU: A method for automatic evaluation of machine translation. In Proceedings of the 40th Annual Meeting of the Association for Computational Linguistics , pages 311–318. Association for Computational Linguistics, 2002. 5 [45] Jonggwon Park, Byungmu Yoon, Soobum Kim, and Kyoyun Choi. RadZero: Similarity-based cross-attention for explain-able vision-language alignment in chest X-ray with zero-shot multi-task capability. In Advances in Neural Information Processing Systems , pages 56008–56034, 2025. 2 [46] Jonggwon Park, Seongeun Lee, Junhyun Park, Hannah Yun, Hyunwoong Kim, Sohyun Jeong, Hyewon Kang, Byungmu Yoon, and Kyoyun Choi. GLINT: Sparsely gated vision-language alignment for fine-grained radiology representa-tions. arXiv preprint arXiv:2606.03180 , 2026. 2 [47] Maitreya Patel, Abhiram Kusumba, Sheng Cheng, Changhoon Kim, Tejas Gokhale, Chitta Baral, and Yezhou Yang. TripletCLIP: Improving compositional reasoning of CLIP via synthetic vision-language negatives. In Advances in Neural Information Processing Systems ,pages 32731–32760, 2024. 2 [48] R. C. Petersen, P. S. Aisen, L. A. Beckett, M. C. Donohue, A. C. Gamst, D. J. Harvey, C. R. Jack, Jr., W. J. Jagust, L. M. Shaw, A. W. Toga, J. Q. Trojanowski, and M. W. Weiner. Alzheimer’s Disease Neuroimaging Initiative (ADNI): Clin-ical characterization. Neurology , 74(3):201–209, 2010. 5, 7, 9[49] Qwen Team. Qwen3.5: Towards native multimodal agents, 2026. 8 [50] Qwen Team. Qwen3.8-Max: A new bar for coding and cowork, 2026. 5, 8, 9, 12 [51] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, et al. Learn-ing transferable visual models from natural language super-vision. In International Conference on Machine Learning ,pages 8748–8763, 2021. 1 [52] Vishwanatha M. Rao, Serena Zhang, Julian N. Acosta, Subathra Adithan, and Pranav Rajpurkar. ReXErr: Synthe-sizing clinically meaningful errors in diagnostic radiology reports. In Pacific Symposium on Biocomputing , pages 70– 81, 2025. 2 [53] Nils Reimers and Iryna Gurevych. Sentence-BERT: Sen-tence embeddings using Siamese BERT-networks. In Pro-ceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP) , pages 3982–3992, Hong Kong, China, 2019. As-sociation for Computational Linguistics. 4, 5, 7 [54] Shaohao Rui, Lingzhi Chen, Zhenyu Tang, Lilong Wang, Mianxin Liu, Shaoting Zhang, and Xiaosong Wang. Multi-modal vision pre-training for medical image analysis. In Pro-ceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 5164–5174, 2025. 2 [55] Minal Jagtiani Sangwaiya, Shyla Saini, Michael A. Blake, Keith J. Dreyer, and Mannudeep K. Kalra. Errare humanum est: Frequency of laterality errors in radiology reports. Amer-ican Journal of Roentgenology , 192(5):W239–W244, 2009. 2
+
+11 [56] Andrew Sellergren, Chufan Gao, Fereshteh Mahvar, Timo Kohlberger, Fayaz Jamil, Madeleine Traverse, Alberto Tono, Bashir Sadjad, Lin Yang, Charles Lau, et al. MedGemma 1.5 technical report. arXiv preprint arXiv:2604.05081 , 2026. 2, 5, 6, 4 [57] Andrew Sellergren, Sahar Kazemzadeh, Fereshteh Mahvar, Atilla Kiraly, Madeleine Traverse, Timo Kohlberger, Chu-fan Gao, Ronnachai Jaroensri, Shawn Xu, Fayaz Jamil, et al. An open vision-language model for diverse medical applica-tions. Nature Medicine , 32(10):3695–3704, 2026. 2 [58] Ramprasaath R. Selvaraju, Michael Cogswell, Abhishek Das, Ramakrishna Vedantam, Devi Parikh, and Dhruv Ba-tra. Grad-cam: Visual explanations from deep networks via gradient-based localization. In 2017 IEEE International Conference on Computer Vision (ICCV) , pages 618–626, 2017. 7, 6 [59] Zhongyi Shui, Jianpeng Zhang, Weiwei Cao, Sinuo Wang, Ruizhe Guo, Le Lu, Lin Yang, Xianghua Ye, Tingbo Liang, Qi Zhang, et al. Large-scale and fine-grained vision-language pre-training for enhanced CT image understand-ing. In International Conference on Learning Representa-tions , 2025. 2 [60] Divyanshu Tak, Biniam A Garomsa, Anna Zapaishchykova, Tafadzwa L Chaunzwa, Juan Carlos Climent Pardo, Zezhong Ye, John Zielke, Yashwanth Ravipati, Suraj Pai, Sri Va-japeyam, et al. A generalizable foundation model for anal-ysis of human brain MRI. Nature Neuroscience , 29(4):945– 956, 2026. 2, 5, 6, 7, 8 [61] Ryutaro Tanno, David G. T. Barrett, Andrew Sellergren, Sumedh Ghaisas, Sumanth Dathathri, Abigail See, Johannes Welbl, Charles Lau, Tao Tu, Shekoofeh Azizi, et al. Collabo-ration between clinicians and vision–language models in ra-diology report generation. Nature Medicine , 31(2):599–608, 2025. 1 [62] Tristan Thrush, Ryan Jiang, Max Bartolo, Amanpreet Singh, Adina Williams, Douwe Kiela, and Candace Ross. Winoground: Probing vision and language models for visio-linguistic compositionality. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition ,pages 5238–5248, 2022. 2 [63] Ekin Tiu, Ellie Talius, Pujan Patel, Curtis P. Langlotz, An-drew Y. Ng, and Pranav Rajpurkar. Expert-level detection of pathologies from unannotated chest X-ray images via self-supervised learning. Nature Biomedical Engineering , 6(12): 1399–1406, 2022. 1, 2 [64] Aaron van den Oord, Oriol Vinyals, and Koray Kavukcuoglu. Neural discrete representation learning. In Advances in Neural Information Processing Systems ,2017. 4 [65] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszko-reit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. In Advances in Neural Information Processing Systems , 2017. 4, 3 [66] Tassilo Wald, Ibrahim Ethem Hamamci, Yuan Gao, Sam Bond-Taylor, Harshita Sharma, Maximilian Ilse, Cynthia Lo, Olesya Melnichenko, Anton Schwaighofer, Noel C. F. Codella, et al. Comprehensive language–image pre-training for 3D medical image understanding. In European Confer-ence on Computer Vision , pages 388–406, 2026. 2 [67] Fuying Wang, Yuyin Zhou, Shujun Wang, Varut Vardhanab-huti, and Lequan Yu. Multi-granularity cross-modal align-ment for generalized medical visual representation learn-ing. In Advances in Neural Information Processing Systems ,pages 33536–33549, 2022. 2 [68] Shansong Wang, Mojtaba Safari, Qiang Li, Chih-Wei Chang, Richard L. J. Qiu, Justin Roper, David S. Yu, and Xiaofeng Yang. Vision foundation model for 3D magnetic resonance imaging segmentation, classification, and registration. Med-ical Image Analysis , 110:103992, 2026. 2, 5, 6, 7, 8 [69] Zifeng Wang, Zhenbang Wu, Dinesh Agarwal, and Jimeng Sun. MedCLIP: Contrastive learning from unpaired medical images and text. In Proceedings of the 2022 Conference on Empirical Methods in Natural Language Processing , pages 3876–3887, 2022. 2 [70] Joanna M. Wardlaw, Eric E. Smith, Geert J. Biessels, Char-lotte Cordonnier, Franz Fazekas, Richard Frayne, Richard I. Lindley, John T. O’Brien, Frederik Barkhof, Oscar R. Be-navente, et al. Neuroimaging standards for research into small vessel disease and its contribution to ageing and neu-rodegeneration. The Lancet Neurology , 12(8):822–838, 2013. 2 [71] Chaoyi Wu, Xiaoman Zhang, Ya Zhang, Yanfeng Wang, and Weidi Xie. MedKLIP: Medical knowledge enhanced language-image pre-training for X-ray diagnosis. In Pro-ceedings of the IEEE/CVF International Conference on Computer Vision , pages 21372–21383, 2023. 2 [72] Chaoyi Wu, Xiaoman Zhang, Ya Zhang, Hui Hui, Yanfeng Wang, and Weidi Xie. Towards generalist foundation model for radiology by leveraging web-scale 2D&3D medical data. 
+
+Nature Communications , 16(1):7866, 2025. 2, 5, 6, 4 [73] Linshan Wu, Jiaxin Zhuang, and Hao Chen. VoCo: Asimple-yet-effective volume contrastive learning framework for 3D medical image analysis. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition , pages 22873–22882, 2024. 2 [74] Tony Xu, Sepehr Hosseini, Chris Anderson, Anthony Ri-naldi, Rahul G. Krishnan, Anne L. Martel, and Maged Goubran. A generalizable 3D framework and model for self-supervised learning in medical imaging. npj Digital Medicine , 8(1):639, 2025. 2 [75] Qianqi Yan, Xuehai He, Xiang Yue, and Xin Eric Wang. Worse than random? An embarrassingly simple probing evaluation of large multimodal models in medical VQA. In 
+
+Findings of the Association for Computational Linguistics: ACL 2025 , pages 19188–19205, 2025. 2 [76] An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao, Chengen Huang, Chenxu Lv, Chujie Zheng, Dayiheng Liu, Fan Zhou, Fei Huang, Feng Hu, Hao Ge, Haoran Wei, Huan Lin, Jia-long Tang, Jian Yang, Jianhong Tu, Jianwei Zhang, Jianxin Yang, Jiaxi Yang, Jing Zhou, Jingren Zhou, Junyang Lin, Kai Dang, Keqin Bao, Kexin Yang, Le Yu, Lianghao Deng, Mei Li, Mingfeng Xue, Mingze Li, Pei Zhang, Peng Wang, Qin Zhu, Rui Men, Ruize Gao, Shixuan Liu, Shuang Luo, Tian-hao Li, Tianyi Tang, Wenbiao Yin, Xingzhang Ren, Xinyu 
+
+12 Wang, Xinyu Zhang, Xuancheng Ren, Yang Fan, Yang Su, Yichang Zhang, Yinger Zhang, Yu Wan, Yuqiong Liu, Zekun Wang, Zeyu Cui, Zhenru Zhang, Zhipeng Zhou, and Zihan Qiu. Qwen3 technical report, 2025. 5, 6 [77] Feiyang Yu, Mark Endo, Rayan Krishnan, Ian Pan, Andy Tsai, Eduardo Pontes Reis, Eduardo Kaiser Ururahy Nunes Fonseca, Henrique Min Ho Lee, Zahra Shakeri Hossein Abad, Andrew Y. Ng, et al. Evaluating progress in auto-matic chest X-ray radiology report generation. Patterns , 4 (9):100802, 2023. 2 [78] Mert Yuksekgonul, Federico Bianchi, Pratyusha Kalluri, Dan Jurafsky, and James Zou. When and why vision-language models behave like bags-of-words, and what to do about it? In International Conference on Learning Repre-sentations , 2023. 2 [79] Sheng Zhang, Yanbo Xu, Naoto Usuyama, Hanwen Xu, Jaspreet Bagga, Robert Tinn, Sam Preston, Rajesh Rao, Mu Wei, Naveen Valluri, et al. A multimodal biomedical foun-dation model trained from fifteen million image–text pairs. 
+
+NEJM AI , 2(1):AIoa2400640, 2025. 2, 5, 6, 4 [80] Yuhao Zhang, Hang Jiang, Yasuhide Miura, Christopher D. Manning, and Curtis P. Langlotz. Contrastive learning of medical visual representations from paired images and text. In Machine Learning for Healthcare Conference , pages 2– 25, 2022. 1, 2 [81] Chenhui Zhao, Yiwei Lyu, Asadur Zaman Chowdury, Ed-ward S Harake, Akhil Kondepudi, Akshay T Rao, Xinhai Hou, Honglak Lee, and Todd C Hollon. Towards scalable language-image pre-training for 3D medical imaging. Trans-actions on Machine Learning Research , 2026. 1, 2, 5, 6, 7, 3, 4, 8 [82] Zongwei Zhou, Vatsal Sodha, Jiaxuan Pang, Michael B. Got-way, and Jianming Liang. Models Genesis. Medical Image Analysis , 67:101840, 2021. 2 
+
+13 STAVL-MR: Statement Verification Pretraining for Brain MRI Vision-Language Models 
+
+# Supplementary Material 
+
+## A. Availability and Review 
+
+A.1. Code, Model, and Data Availability 
+
+We will publicly release the pretrained weights of STAVL-MR and the training and evaluation code. The release will also include the constructed statement sets and the MR-RATE-cFact benchmark. The LLM prompts used in this study are provided in Sec. F. 
+
+A.2. Physician Review 
+
+The dataset preprocessing (Sec. D), statement set con-struction (Sec. E), and benchmark construction (Sec. E.4) pipelines were built and reviewed by a physician, who ad-ditionally inspected randomly sampled outputs from each pipeline. 
+
+## B. Additional Results 
+
+B.1. Per-Finding Results on MR-RATE 
+
+Table 5 reports the AUROC of STAVL-MR for each of the 37 MR-RATE [20] findings under zero-shot classification and linear probing. 
+
+B.2. Per-Finding Zero-Shot Results on BIND-MGH 
+
+Table 6 breaks down the BIND-MGH zero-shot macro-AUROC of the main paper by finding for STAVL-MR and the HLIP and ItemizedCLIP baselines. STAVL-MR fell fur-thest behind the official baselines on gliosis and schwan-noma. For gliosis, BIND-MGH’s label category contains only findings named “gliosis”, whereas related changes de-scribed in other words, such as white-matter or microvascu-lar changes, fall under other categories, so images with gli-otic changes can count as negatives. Schwannoma is typi-cally assessed on dedicated thin-section sequences of the in-ternal auditory canal, which appear in only 51 of the 98,019 MR-RATE studies and in none of the 382 studies whose report mentions a schwannoma. Consistent with both, the HLIP and ItemizedCLIP models trained on MR-RATE also scored low on these two findings. 
+
+B.3. MR-RATE-cFact 
+
+Table 7 lists the MR-RATE-cFact results, visualized in Fig. 6; the benchmark construction and protocol are de-scribed in Sec. E.4. STAVL-MR reached AUROCs between 0.776 and 0.956 across the five types, whereas the con-trastive baselines stayed between 0.446 and 0.653 with ei-ther official or MR-RATE-trained weights. 
+
+B.4. Statement Set Ablation 
+
+Table 8 evaluates the contribution of counterfactual and cross-report statements. Excluding counterfactuals im-proved zero-shot classification but reduced MR-RATE-cFact AUROC across all five attributes. This suggests that original and cross-report statements supported finding recognition but were insufficient for capturing the clinical details needed to distinguish individual attributes. Con-versely, omitting cross-report statements substantially re-duced zero-shot performance despite high counterfactual AUROC. Counterfactuals supported attribute discrimina-tion, but their focus on variations of findings already de-scribed in each report may have limited generalization to a broader range of finding queries. The two statement types therefore provide complementary supervision for attribute discrimination and zero-shot classification. 
+
+B.5. Effect of Text Encoder Pretraining 
+
+Figure 7 examines how Stage 1 pretraining changes the statement embeddings produced by the shared text encoder 
+
+ft. After pretraining, left- and right-sided statements were more clearly separated, while statements describing the same anatomical location remained grouped within each side. Across all five attributes, STAVL-MR exhibited larger cosine distances between original and counterfactual state-ments than the initial MPNet and the official HLIP and ItemizedCLIP encoders. These results suggest that state-ment verification pretraining increased the sensitivity of text embeddings to changes in clinical meaning. 
+
+B.6. Cross-Patient Counterfactual Examples 
+
+Because STAVL-MR verifies free-text statements with a statement verifier, its score could in principle come from the wording of the statement rather than from the image. To assess whether predictions depend on the image, we pair two studies from the MR-RATE test split whose statements differ in a single attribute of the same finding and score each study on both statements (Fig. 8). This gives a 2 × 2 score matrix per model, using p(ys=1 | X, s ) = σ(︁ h(Hs, ˆZ))︁ for STAVL-MR and image-text cosine similarity for contrastive VLMs. A prediction is considered correct when the model assigns a higher score to the study’s original statement than to the other study’s statement. In each example, STAVL-MR assigned a higher probability to the true statement than to its counterfactual, with the score ordering reversed for the paired study. 1Table 5. Per-finding AUROC of STAVL-MR on the MR-RATE test set (5,550 studies). 
+
+Finding Zero-shot Linear probe Finding Zero-shot Linear probe Arachnoid cyst 0.833 0.868 Herniation of nucleus pulposus 0.630 0.811 Cave of septum pellucidum 0.772 0.862 Hyperostosis of skull 0.746 0.849 Cavernous hemangioma 0.771 0.846 Intracranial aneurysm 0.604 0.761 Cerebellar degeneration 0.871 0.933 Intracranial meningioma 0.851 0.888 Cerebral atrophy 0.947 0.953 Lacunar infarct 0.913 0.925 Cerebral edema 0.972 0.975 Lipoma of brain 0.741 0.849 Cerebral hemorrhage 0.937 0.947 Mastoiditis 0.883 0.914 Cerebral infarction 0.920 0.928 Mega cisterna magna 0.937 0.939 Chiari malformation 0.752 0.871 Metastatic malignant neoplasm to brain 0.965 0.978 Choroid plexus cyst 0.609 0.801 Pituitary adenoma 0.757 0.845 Chronic mastoiditis 0.856 0.899 Rathke’s pouch cyst 0.646 0.741 Cyst of pineal gland 0.791 0.818 Schwannoma 0.819 0.889 Demyelinating disease of CNS 0.902 0.964 Silent micro-hemorrhage of brain 0.856 0.891 Empty sella syndrome 0.876 0.900 Spinal cord compression 0.760 0.797 Encephalomalacia 0.936 0.948 Spinal stenosis 0.854 0.907 Foraminal spinal stenosis 0.851 0.892 Subdural intracranial hemorrhage 0.937 0.915 Glioma 0.952 0.969 Ventriculomegaly 0.933 0.941 Gliosis 0.816 0.871 Watershed infarct 0.935 0.909 Hemangioma of vertebral column 0.756 0.917 Macro-average across 37 findings 0.835 0.890 
+
+Table 6. Zero-shot AUROC per finding on BIND-MGH (4,257 test sessions). n: positive sessions. HLIP and ItemizedCLIP (Item.) are evaluated with official weights and with weights trained on MR-RATE, the training set of STAVL-MR. 
+
+Official Trained on MR-RATE Finding n HLIP Item. HLIP Item. Ours Astrocytoma 193 0.790 0.751 0.673 0.668 0.778 Atrophy 480 0.749 0.768 0.718 0.705 0.796 
+
+Cancer 1,081 0.614 0.694 0.538 0.653 0.693 Cyst 273 0.548 0.616 0.543 0.449 0.655 
+
+Edema 430 0.809 0.783 0.672 0.664 0.761 Enhancement 964 0.633 0.617 0.544 0.607 0.635 
+
+Glioblastoma 107 0.812 0.757 0.687 0.782 0.826 
+
+Gliosis 149 0.762 0.754 0.418 0.512 0.530 Hematoma 317 0.576 0.691 0.637 0.608 0.756 
+
+Infarct 998 0.407 0.634 0.592 0.524 0.612 Ischemic changes 558 0.387 0.594 0.604 0.551 0.647 
+
+Mass effect 153 0.705 0.670 0.560 0.562 0.662 Midline shift 166 0.711 0.706 0.666 0.621 0.690 Multiple sclerosis 243 0.803 0.842 0.642 0.559 0.691 Schwannoma 47 0.756 0.793 0.572 0.576 0.628 Macro 0.671 0.711 0.604 0.603 0.691 
+
+B.7. Statistical Significance 
+
+To assess run-to-run variability, we report individual results and their mean and standard deviation over three runs with different random seeds in Tab. 9. 
+
+## C. Implementation Details 
+
+Table 10 summarizes the pretraining and downstream train-ing settings for STAVL-MR. All stages are optimized with AdamW [36]. 
+
+C.1. Preprocessing 
+
+MRI preprocessing. Volumes are co-registered within each study and aligned to the MNI ICBM152 2009c non-linear symmetric T1 template [18, 19]. The aligned vol-umes are resampled to a 1-mm isotropic MNI grid extended 70 mm inferiorly to retain the cervical spine. The extension increases the template depth from 193 to 263 voxels. Af-ter in-plane resizing with the aspect ratio preserved, zero-padding produces volumes of 264 × 256 × 256 voxels, in-cluding one additional slice along the depth axis. The three views are subsequently resized and padded to this common input size. Intensities are clipped at the 0.5th and 99.5th percentiles of nonzero voxels within the original atlas ex-tent and rescaled to [0 , 1] . The axial, sagittal, and coro-nal inputs each contain five channels in the order T1, T1C, T2, FLAIR, and SWI, with missing sequences zero-filled. The series used for each view is selected as described in Sec. D.2, and the view is obtained by permuting the spatial axes of its registered volume. 
+
+C.2. Pretraining 
+
+Model specification. Table 12 presents the model nota-tion, encoder initialization, and architectural hyperparam-eters. The report resampler gt, visual resampler gv , and 2Table 7. MR-RATE-cFact results, the values plotted in Fig. 6. AUROC and accuracy (Acc.) for distinguishing finding statements from each type of counterfactual, on 83,209 pairs from 4,174 test studies; n is the number of finding statements and the number of pairs per type. Accuracy uses one threshold per model; the Findings column is the share of finding statements accepted at this threshold.                                                                                   
+
+> Findings Existence Laterality Location Signal Size
+> n= 23 ,352 n= 38 ,724 n= 8 ,463 n= 22 ,785 n= 5 ,461 n= 7 ,776
+> Method Acc. AUROC Acc. AUROC Acc. AUROC Acc. AUROC Acc. AUROC Acc. Official pretrained weights HLIP [81] 0.377 0.557 0.598 0.572 0.555 0.566 0.587 0.498 0.510 0.446 0.529 ItemizedCLIP [38] 0.460 0.653 0.654 0.650 0.607 0.589 0.584 0.515 0.517 0.514 0.523 Trained on MR-RATE HLIP [81] 0.506 0.625 0.613 0.500 0.503 0.526 0.523 0.517 0.511 0.531 0.519 ItemizedCLIP [38] 0.497 0.612 0.607 0.500 0.500 0.524 0.518 0.504 0.497 0.530 0.513
+> STAVL-MR (Ours) 0.820 0.928 0.864 0.778 0.700 0.776 0.663 0.956 0.880 0.859 0.766
+
+Figure 6. Visualization of Tab. 7: counterfactual zero-shot benchmark on the MR-RATE test set (MR-RATE-cFact). Pooled AUROC (bars, with 95% bootstrap confidence intervals over studies) and threshold-based accuracy (diamonds) for distinguishing finding statements from each type of counterfactual. The threshold is set per model to maximize the balanced accuracy between all finding statements and all counterfactuals; the leftmost column shows the share of finding statements accepted at this threshold. Table 8. Effect of training statement composition on MR-RATE classification and counterfactual discrimination. AUROC is reported, with macro-averaging for classification.                                     
+
+> Training statements MR-RATE MR-RATE-cFact Original Counterfactual Cross-report Zero-shot Linear probe Existence Laterality Location Signal Size
+> ✓✓0.855 0.884 0.758 0.553 0.574 0.508 0.522
+> ✓✓0.324 0.863 0.997 0.734 0.772 0.961 0.856
+> ✓✓✓0.835 0.890 0.928 0.778 0.776 0.956 0.859
+
+statement verifier h use the same Transformer decoder ar-chitecture D [65], with separate parameters. Stage 1 jointly trains ft, gt, and h; Stage 2 freezes these modules and up-dates fv , W , and gv . The visual queries are initialized from the pretrained report queries, while the Transformer blocks in gv are initialized independently. 
+
+Statement sampling. Stage 1 uses up to 96 report state-ments per study, with report and verification statements limited to 256 tokens each. Report latent representations for Stage 2 are precomputed using up to 64 report state-ments per study and 128 tokens per statement. Verification statements in Stage 2 are limited to 256 tokens. Verifica-tion statements are drawn from the balanced statement set (Sec. E.3) with a per-study budget of 256; attribute coun-terfactuals are drawn together with their original statements as true-false pairs. When the budget is exceeded, a com-mon subsampling rate is applied to pairs and unpaired state-ments, with each selected pair kept intact. The verification loss is averaged within seven loss groups (laterality, loca-tion, signal, size, finding, absence, and normal), followed by an equal average over the groups present in the mini-batch, so that groups with more sampled statements do not 3t-SNE of sentence embeddings 
+
+MPNet (before training) 
+
+> t-SNE 1 t-SNE 2
+
+STAVL-MR (after training) (a) 
+
+> Left sents. Right sents. Non-lateralized sents. Frontal lobe Parietal lobe Temporal lobe Occipital lobe Deep WM Deep gray nuclei Ventricles Cerebellum Brainstem Extra-axial & CSF Other locations
+
+All Laterality Location Signal Size Existence 
+
+0.0 0.2 0.4 0.6     
+
+> Counterfactual sensitivity on report embeddings
+> 0.151 0.006 0.119 0.032 0.016 0.245 0.224 0.096 0.182 0.056 0.135 0.317 0.229 0.213 0.177 0.046 0.040 0.327
+> 0.487 0.319 0.455 0.384 0.285 0.597
+
+(b) 
+
+MPNet (before training) HLIP ItemizedCLIP STAVL-MR (after training) Figure 7. Effect of Stage 1 pretraining on text embeddings. (a) t-SNE projections of statement embeddings from the MR-RATE test set, comparing the initial MPNet [53] with the trained text encoder of STAVL-MR. Colors indicate anatomical locations, shaded regions denote laterality, and gray points represent non-lateralized statements. (b) Counterfactual sensitivity, measured as the mean cosine distance (one minus cosine similarity) between original statements and their counterfactuals, overall and by edited attribute. HLIP [81] and Itemized-CLIP [38] use official pretrained weights. Error bars indicate 95% confidence intervals obtained by bootstrapping over studies. 
+
+dominate the objective. The 37 finding labels are not used as pretraining targets. 
+
+Optimization. Both pretraining stages use a weight decay of 0.05 and cosine learning-rate decay. Stage 1 uses a learn-ing rate of 10 −4 with 200 warm-up steps, whereas Stage 2 uses 5 × 10 −5 with 500 warm-up steps. Gradient norms are clipped to 1.0. Training uses automatic mixed precision with bfloat16 on 8 NVIDIA H200 GPUs for Stage 1 and 16 for Stage 2. Stage 1 processes four studies per GPU with eight gradient-accumulation steps, and Stage 2 processes 16 studies per GPU without accumulation, giving an effective batch size of 256 in both stages. The default pretraining configuration uses a maximum of 10 epochs and an early-stopping patience of two epochs. Checkpoints are selected based on the lowest validation loss in Stage 1 and the high-est validation AUROC in Stage 2. 
+
+Computational cost. Table 11 summarizes GPU memory usage, elapsed training time, and GPU-hours for the two pretraining stages. Training time is measured up to the se-lected checkpoint at epoch 10 in Stage 1 and epoch 7 in Stage 2. 
+
+C.3. Zero-Shot Evaluation 
+
+The following input preparation and scoring procedures ap-ply to both MR-RATE and external zero-shot evaluation. 
+
+Input preparation. For STAVL-MR, the available T1, T1C, T2, FLAIR, and SWI volumes are processed with the preprocessing and channel configuration described above. ADNI evaluation uses T1 and T2 inputs, with the unused T1C, FLAIR, and SWI channels in STAVL-MR zero-filled. BiomedCLIP [79] and ConceptCLIP [43] encode all slices from the available MRI acquisitions with their respective image processors. The 3D contrastive baselines retain their model-specific input preparation and feature aggregation, including the multi-sequence input of brat-Multimodal [30] and the VQ-VAE [64] tokenization used by Prima [37]. RadFM [72] receives one registered volume per available sequence, resized to 512 × 512 × 64 and replicated across three channels. MedGemma 1.5 [56] receives 32 uniformly spaced axial slices from the foreground region of each available sequence, converted to RGB images and supplied jointly for each study. 
+
+Evaluation protocols. For STAVL-MR, each target find-4(a) Existence 
+
+> Scan A
+> R
+> Scan B
+> R
+
+(d) Signal 
+
+> Scan A
+> R
+> Scan B
+> R
+
+Sentence A  
+
+> There is a glioma in the right
+> temporal region.
+> FLAIR Original
+
+0.982  
+
+> HLIP
+
+0.536  
+
+> ItemizedCLIP
+
+0.661 
+
+> L
+> FLAIR
+> STAVL-MR
+> (Ours)
+> Counterfactual
+
+0.108  
+
+> HLIP
+
+0.226  
+
+> ItemizedCLIP
+
+0.592 
+
+> L
+> STAVL-MR
+> (Ours)
+
+Sentence A  
+
+> There is a lesion in the left
+> cerebellar hemisphere, in which
+> pathological contrast
+> enhancement was detected.
+> T1C Original
+
+0.886  
+
+> HLIP
+
+0.302  
+
+> ItemizedCLIP
+
+0.253 
+
+> L
+> T1C
+> STAVL-MR
+> (Ours)
+> Counterfactual
+
+0.186  
+
+> HLIP
+
+0.370  
+
+> ItemizedCLIP
+
+0.259 
+
+> L
+> STAVL-MR
+> (Ours)
+
+Sentence B 
+
+> There is no glioma in the right
+> temporal region.
+> Counterfactual
+
+0.068  
+
+> HLIP
+
+0.541  
+
+> ItemizedCLIP
+
+0.253 
+
+> STAVL-MR
+> (Ours)
+> Original
+> HLIP
+> ItemizedCLIP
+
+0.948 
+
+0.286 
+
+0.393 
+
+> STAVL-MR
+> (Ours)
+
+Sentence B 
+
+> There is a lesion in the left
+> cerebellar hemisphere, in which no
+> pathological contrast
+> enhancement was detected.
+> Counterfactual
+
+0.712  
+
+> HLIP
+
+0.227  
+
+> ItemizedCLIP
+
+0.150 
+
+> STAVL-MR
+> (Ours)
+> Original
+> HLIP
+> ItemizedCLIP
+
+0.737 
+
+0.297 
+
+0.225 
+
+> STAVL-MR
+> (Ours)
+
+(b) Laterality 
+
+> Scan A
+> R
+> Scan B
+> R
+
+(e) Size 
+
+> Scan A
+> A
+> Scan B
+> A
+
+Sentence A  
+
+> There is an arachnoid cyst in the
+> right temporal region.
+> T2 Original
+
+0.997  
+
+> HLIP
+
+0.272  
+
+> ItemizedCLIP
+
+0.742 
+
+> L
+> T2
+
+Sentence B 
+
+> There is an arachnoid cyst in the
+> left temporal region.
+> Counterfactual
+
+0.097  
+
+> HLIP
+
+0.325  
+
+> ItemizedCLIP
+
+0.290 
+
+> STAVL-MR
+> (Ours)
+> STAVL-MR
+> (Ours)
+> Counterfactual
+
+0.064  
+
+> HLIP
+
+0.229  
+
+> ItemizedCLIP
+
+-0.051 
+
+> L
+> Original
+
+0.997 
+
+0.260 HLIP 
+
+-0.053 ItemizedCLIP 
+
+> STAVL-MR
+> (Ours)
+> STAVL-MR
+> (Ours)
+> T1C
+> P
+> T1C
+
+Sentence A 
+
+> There is a meningioma in the right
+> parietal region, measuring
+> approximately 2 cm.
+> Original
+
+0.988 
+
+0.304 HLIP 
+
+0.203 ItemizedCLIP 
+
+Sentence B 
+
+> There is a meningioma in the right
+> parietal region, measuring
+> approximately 6.5 cm.
+> Counterfactual
+
+0.285 
+
+0.354 HLIP 
+
+0.214 ItemizedCLIP 
+
+> STAVL-MR
+> (Ours)
+> STAVL-MR
+> (Ours)
+> Counterfactual
+
+0.815  
+
+> HLIP
+
+0.380  
+
+> ItemizedCLIP
+
+0.589 
+
+> P
+> Original
+> HLIP
+> ItemizedCLIP
+
+0.910 
+
+0.416 
+
+0.619 
+
+> STAVL-MR
+> (Ours)
+> STAVL-MR
+> (Ours)
+
+(c) Location 
+
+> Scan A
+> A
+> Scan B
+> A
+> T1C
+> P
+> T1C
+
+Sentence A 
+
+> There is a meningioma in the right
+> parietal region.
+> Original
+
+0.981 
+
+0.434 HLIP 
+
+0.294 ItemizedCLIP 
+
+Sentence B 
+
+> There is a meningioma in the right
+> frontal region.
+> Counterfactual
+
+0.131 
+
+0.461 HLIP 
+
+0.264 ItemizedCLIP 
+
+> STAVL-MR
+> (Ours)
+> STAVL-MR
+> (Ours)
+> Counterfactual
+
+0.099  
+
+> HLIP
+
+0.359  
+
+> ItemizedCLIP
+
+0.480 
+
+> P
+> Original
+> HLIP
+> ItemizedCLIP
+
+0.966 
+
+0.403 
+
+0.537 
+
+> STAVL-MR
+> (Ours)
+> STAVL-MR
+> (Ours)
+
+The scan scores its original sentence 
+
+above the counterfactual 
+
+The scan scores the counterfactual 
+
+above its original sentence Figure 8. Cross-patient counterfactual examples on the MR-RATE test split. Each panel pairs two studies whose reports differ in one attribute of the same finding: (a) existence, (b) laterality, (c) location, (d) signal, and (e) size. Rows are the scans and columns the two statements; the shaded cell marks each scan’s own (original) statement. Cells give the probability p(ys=1 | X, s ) for STAVL-MR and the cosine similarity for HLIP and ItemizedCLIP. ✓: the scan scores its original statement above the counterfactual; ×: the reverse. Table 9. Zero-shot classification, linear probing, and report generation across three runs on the same 5,550 MR-RATE studies under the same task-specific settings. Classification is measured by macro-AUROC. 
+
+Classification MR-RATE labeler NLG metrics Statement metrics Run Zero-shot Linear probe CRG F1 BLEU-1 BLEU-4 METEOR F1 Location ↑ Full details ↑ Counterfact. ↓
+
+1 0.835 0.890 0.470 0.223 0.483 0.303 0.260 0.335 0.193 0.169 0.252 2 0.836 0.891 0.473 0.227 0.471 0.297 0.257 0.336 0.191 0.167 0.256 3 0.839 0.890 0.469 0.218 0.478 0.299 0.257 0.334 0.191 0.164 0.241 Mean (± std) 
+
+0.837 
+
+(±0.002) 
+
+0.890 
+
+(±0.001) 
+
+0.471 
+
+(±0.002) 
+
+0.223 
+
+(±0.005) 
+
+0.477 
+
+(±0.006) 
+
+0.300 
+
+(±0.003) 
+
+0.258 
+
+(±0.002) 
+
+0.335 
+
+(±0.001) 
+
+0.192 
+
+(±0.001) 
+
+0.167 
+
+(±0.003) 
+
+0.250 
+
+(±0.008) 
+
+ing is expressed as a positive statement using the tem-plate “There is [finding].” The statement verifier scores the prompt against the image-predicted report representation, and its sigmoid output serves as the classification score. Contrastive baselines receive the same statements and use their image-text similarity scores. For BiomedCLIP and ConceptCLIP, the study score is the mean of the logit-scaled image-text similarities over slices. RadFM and MedGemma instead receive “Is there [finding]?”, with “Answer with yes or no only.” appended for MedGemma. At the first answer position, probabilities are summed over the valid capitaliza-tion and whitespace variants of the yes and no tokens, giving 
+
+qyes and qno . Like Prima [37], we use the normalized yes/no score qyes /(qyes + qno ) for AUROC computation. Prima, HLIP [81], and ItemizedCLIP [38] are evaluated with both their official pretrained weights and the weights obtained by training on MR-RATE, using the same prompts and scoring procedure for both versions. We evaluate 37 findings on 5,550 MR-RATE test studies and 15 findings on 4,257 BIND-MGH [41] test sessions. Official label names are used in the MR-RATE prompts. AUROC is computed separately for each finding and macro-averaged across findings with both positive and negative ex-amples. On ADNI, 244 studies are evaluated for AD versus CN classification using two prompts: “There is cerebral at-rophy.” and “There is Alzheimer’s disease.” Each prompt is 5Table 10. Pretraining and downstream training settings for STAVL-MR. AD classification uses NACC for training and ADNI for external testing. BCE denotes binary cross-entropy, Cox NLL denotes negative Cox partial log-likelihood, and token CE denotes token-level cross-entropy. Weighted BCE uses per-finding positive weights equal to the negative-to-positive count ratio, capped at 100.                                           
+
+> Training Dataset Task Batch size Learning rate Epochs Early stopping Loss Pretraining MR-RATE Stage 1 256 10 −410 2L(1) verify
+> MR-RATE Stage 2 256 5×10 −510 2Lalign +L(2) verify
+> Downstream MR-RATE Classification (37 findings) 4096 10 −330 –Weighted BCE MR-RATE Report generation 16 10 −4(connector)
+> 2×10 −4(LLM) 5–Token CE External ADNI UCSF-PDGM UCSF-PDGM AD vs. CN classification IDH mutation prediction Glioma overall survival Grid search (Sec. C.4) 50 –BCE BCE Cox NLL
+
+Table 11. Computational cost of pretraining STAVL-MR.              
+
+> Stage GPUs Memory / GPU Total time GPU-hours Stage 1 8×H200 122.7 GiB 3.06 h 24.5 Stage 2 16 ×H200 138.8 GiB 21.59 h 345.4
+
+evaluated separately by binary AUROC against the diagnos-tic labels, with corresponding yes/no questions for genera-tive VLMs. BIND-MGH and ADNI are evaluated without model adaptation (Sec. D). 
+
+C.4. Downstream Tasks 
+
+Downstream classification and survival prediction. For MR-RATE label classification, a linear classifier is trained on the frozen encoder, using the mean of all visual tokens of a study as its feature, standardized with training-set statis-tics. The loss is a weighted binary cross-entropy with a positive-class weight per finding equal to its negative-to-positive ratio in the training set, capped at 100. Weight decay is selected from {0.01 , 0.1, 1, 3, 10 , 30 } by valida-tion macro-AUROC, with the remaining settings in Tab. 10. For external dataset tasks, we mostly follow the fine-tuning protocol of Neuro-JEPA [26] and report metrics for base-line models from that study when available. For AD ver-sus CN classification, the encoder and an attentive-pooling head are fine-tuned on NACC using T1 and T2 inputs, then evaluated on ADNI. UCSF-PDGM [9] uses the same adap-tation procedure for IDH mutation and overall survival pre-diction. The hyperparameter grid is that of Neuro-JEPA: learning rate ∈ {1.5×10 −5, 3×10 −5, 1.5×10 −4} with a linear warm-up over 2 epochs followed by cosine decay, weight decay ∈ { 10 −5, 10 −2, 10 −1}, and global batch size 
+
+∈ { 16 , 32 , 64 }. Models are trained for up to 50 epochs in-stead of the {15 , 30 } epochs of the Neuro-JEPA grid. As in Neuro-JEPA, each run is evaluated on the validation set after every epoch; the score is the mean of AUROC and average precision for classification and the C-index for sur-vival prediction. The test set is scored once, at the epoch and configuration with the best validation score. 
+
+Report generation. Because the native token grids of STAVL-MR and official HLIP are long (33,792 tokens per study for STAVL-MR), both are mean-pooled over 2 × 2 ×
+
+2 neighborhoods to about 4.2k and 4.1k tokens, respec-tively, fewer than the native tokens of ItemizedCLIP (8.2k; Tab. 13). All other encoders pass their native tokens. For ev-ery encoder, the frozen image tokens are mapped to Qwen3-4B-Instruct [76] by the same LLaVA-style connector [35]: a learned position embedding factorized over view, depth, height, and width is added to the tokens, followed by layer normalization and a two-layer MLP with GELU activation. The language model is adapted with LoRA [25] (rank 32, scaling factor 64), with separate learning rates for the con-nector and the language model (Tab. 10). Models are trained for up to 5 epochs, and the checkpoint with the lowest vali-dation loss is used for testing. The prompt is the instruction of the official MR-RATE report generation baseline [20]: “Write the complete MRI findings supported by the visual evidence. Preserve both positive findings and explicit neg-ative findings. Do not invent location details.” Reports are generated one study at a time with greedy decoding, at most 1,536 new tokens, and soft 6-gram blocking to prevent rep-etition loops. 
+
+C.5. Grad-CAM Visualization 
+
+Figure 5 of the main paper uses token-level Grad-CAM [58]. Given an MRI study X, a statement s,and visual tokens A ∈ RN ×C , let z(X, s ) be the score that is differentiated; the channel weights are 
+
+αc = 1
+
+> N
+
+∑︁ i ∂z (X, s )/∂A ic and the map is Mi =ReLU (︁∑︁ c αcAic )︁ . For STAVL-MR, z(X, s ) is the verifier logit h(Hs, ˆZ), so that ϕ(X, s ) = σ(z(X, s )) , and A = ˜V
+
+(Eq. (5)), the projected tokens of all three views. The sagit-6Table 12. Model notation and specifications of STAVL-MR. Shapes omit the batch dimension. The decoder architecture D is used in gt,
+
+gv , and h with separate parameters for each module.                                                                                                        
+
+> Notation Description Specification
+> Inputs and targets
+> XMulti-sequence brain MRI study 3 views, 5 sequence channels per view
+> YRadiology report paired with XFull report text
+> RReport statements used for report encoding {r1, . . . , r n}
+> riReport statement extracted from Yri∈ R SStudy-specific statement verification set Original, counterfactual, and cross-report statements
+> sStatement to be verified s∈ S
+> ysBinary label of saccording to Y0(false) or 1(true)
+> Modules
+> ftShared text encoder MPNet (“all-mpnet-base-v2”) [53]
+> fvShared vision encoder V-JEPA 2 ViT-L [3]
+> DTransformer decoder architecture Two blocks
+> gtReport resampler Dfollowed by layer normalization
+> gvVisual resampler Dfollowed by layer normalization
+> hStatement verifier D, mean pooling, and an MLP head
+> WLinear projection 1024 →768
+> Dimensions and hyperparameters
+> nNumber of report statements in RInput-dependent
+> ℓNumber of text tokens in sInput-dependent
+> dvVisual feature dimension 1024
+> dText and report embedding dimension 768
+> mNumber of queries per resampler 32
+> nvNumber of visual tokens per view 11 ,264 (44 ×16 ×16 )–Attention heads per block in D12
+> –Dropout rate in D0.1
+> Embedding shapes
+> tiMean-pooled embedding of report statement ri768
+> TEmbeddings of the report statements n×768
+> HsToken embeddings of statement sℓ×768
+> Qt,QvReport and visual queries 32 ×768 each
+> ZReport latent representation 32 ×768 ˆZReport latent representation predicted from MRI 32 ×768
+> VConcatenated visual token sequence 33 ,792 ×1024 ˜VProjected visual tokens 33 ,792 ×768
+
+tal and coronal maps are resampled onto the axial token grid and averaged with the axial map, giving one map per state-ment that is shared by all sequences. For HLIP and Item-izedCLIP, z(X, s ) = ϕ(X, s ) is the image-text cosine simi-larity, and A is the output of the first normalization layer of the last attention block, excluding non-spatial prefix tokens. All maps are linearly interpolated to the 264 × 256 × 256 
+
+input volume. Each model’s maps are divided by the 99th percentile of the positive values of its map for the original statement over the whole volume and clipped to [0 , 1] ; the counterfactual maps use the same divisor, so a value of 1 marks evidence as strong as the strongest 1% of the original statement’s evidence. The overlay runs from yellow (0) to red (1) with opacity 0.7 times the scaled value, so regions without evidence show the unaltered MRI. 
+
+## D. Datasets 
+
+Table 14 summarizes the datasets, MRI sequences, and task-specific splits used in this study. MR-RATE [20] uses its official splits, and external evaluation follows the data partitions in Neuro-JEPA [26]. Pretraining and report gen-eration exclude 14 training studies without usable extracted report statements; these studies are retained for downstream classification. For Alzheimer’s disease (AD) versus cogni-tively normal (CN) classification, downstream training and validation use NACC [5], with ADNI [48] reserved for ex-ternal testing, as in Neuro-JEPA [26]. 
+
+D.1. MR-RATE 
+
+Report preprocessing. Each report, comprising the tech-nique, clinical information, findings, and impression, is 7Table 13. Visual tokens per study for report generation (MR-RATE test set). STAVL-MR and official HLIP are mean-pooled over 2 × 2 × 2 neighborhoods; all other encoders use their native tokens.                       
+
+> Encoder Median Range BrainIAC [60] 31–4 Triad [68] 1,024 256–1,280 Neuro-JEPA-B / L [26] 1,728 0–1,728 NeuroVFM [32] 1,774 322–5,890 brat [30] 64 64 Prima [37] 18 12–40 HLIP [81] (official, pooled) 4,118 590–14,114 HLIP (MR-RATE) 10,978 1,570–37,634 ItemizedCLIP [38] 8,233 1,177–34,105 STAVL-MR (pooled) 4,224 4,224
+
+rewritten by Qwen3.8-27B [50] with medium reasoning ef-fort as a list of short, self-contained statements (Sec. F). Positive findings ( finding statements) are written as “There is/are . . . ” in the report’s own words, whereas negative find-ings ( absence statements) and normal descriptions ( normal 
+
+statements) keep the report’s wording. Comparisons with prior examinations, recommendations, and remarks on im-age quality are removed, and doubted diagnoses are written as “possible X”. Each positive finding is written at four lev-els of detail. Level l = 0 is the original full statement, 
+
+l = 1 removes sequence and signal words, l = 2 further re-moves measurements and size words, and l = 3 keeps only the finding, without side or location. Negative and normal statements have only level l = 0 . Higher-level statements that are exact repeats are removed, giving 3,514,183 report statements. The statements of the training split all serve as the study’s own statements in training (Tab. 17). Statements about anatomy that the defaced, atlas-extended volumes do not show, namely the globes and orbits, nasal cavity, maxil-lary sinus, oral cavity, and the spine below the cervical lev-els, are removed together with all levels of the same find-ing before the counterfactual and cross-report statements are built (Sec. E) and before forward grading (Sec. E.5), which leaves 3,232,596 statements. 
+
+MR-RATE labels. We use the 37 binary pathology labels released with MR-RATE [20] (Tab. 15), which were pro-duced by the dataset’s own report labeler (Qwen3.5-35B-A3B [49]). We use the same labeler to evaluate report gen-eration for the MR-RATE labels. 
+
+D.2. MRI Sequence Selection 
+
+A brain MRI study is a set of sequences rather than a sin-gle image. A typical study holds several T1-weighted series before and after contrast, axial or sagittal 2D stacks next to a 3D volume, reformats, projections, and angiography, named differently across vendors and sites. Each study is assigned five input sequences (T1, T1C, T2, FLAIR, and SWI), and the channels of sequences that the study lacks are left empty. For each sequence, we select one primary series that serves all three views if it comes from a 3D ac-quisition that is inversion-prepared or has voxels of at most 1.5 mm. Otherwise, because reslicing thick 2D slices blurs the other planes, each view outside its acquisition plane uses the thinnest series of the same sequence acquired in that plane, or the resliced primary series if there is none. Selec-tion uses the DICOM header fields of each series and, for contrast only, the technique section of the report. 
+
+Presence and contrast. Whether a sequence is present is decided by the existing series themselves. The report de-cides only whether contrast was given. A T1C slot ex-ists when the technique names a contrast agent or a post-contrast acquisition, and the study has at least one T1-weighted series. 
+
+Candidate filtering. Before ranking, series that are not pri-mary brain acquisitions are removed. These include pro-jections and reformats, secondary reconstructions of the same acquisition, MR angiography and venography, exact pixel duplicates, and stacks that cover too little of the brain. For the last criterion, every series is registered to the MNI ICBM152 2009c nonlinear symmetric T1 template [18, 19] and kept only if it covers at least 80% of the template brain mask, which removes non-brain series. 
+
+T1 and T1C. Without contrast, T1 is the best T1-weighted series on a quality ladder: a 3D inversion-prepared acqui-sition (MPRAGE and its vendor equivalents), then a 3D acquisition with voxels of at most 1.5 mm, then an axial stack, and finally the earliest series. With contrast, the as-signment of pre- and post-contrast series is difficult because MR-RATE does not label images with contrast. We there-fore assign them by explicit evidence, in order: (i) a post-contrast marker in the series description or image type, pre-ferring a marked 3D acquisition over an axial one; (ii) two 3D acquisitions of the same shape within 2 h, or of the same in-plane geometry and voxel size within 1 h, where the ear-lier is pre-contrast and the later post-contrast; (iii) a single 3D acquisition that the technique names as post-contrast. When none of these applies, the study is sent to manual re-view. Series used for the other views must agree with the pre/post-contrast assignment of the primary series. 
+
+T2 and FLAIR. A 3D acquisition is preferred when avail-able. Otherwise, a candidate must cover the head, with a through-plane extent above 150 mm. Axial stacks are pre-ferred over other planes, and remaining ties are broken by the gradient-magnitude correlation with the selected T1 in-side the brain mask in template space. 
+
+SWI. The magnitude series with the most slices, and then the thinnest spacing, is selected. The minimum-intensity projection is used only when it is the only SWI series. 
+
+Review and coverage. The T1 and T1C assignments of 2,490 flagged studies were reviewed by a physician. Over 8Table 14. Datasets and task-specific splits used for pretraining and evaluation. Counts refer to MRI studies after preprocessing and task-specific filtering; UCSF-PDGM contains one study per patient. MRI sequences specify the input channels used by STAVL-MR, with unavailable sequences zero-filled. Dashes indicate splits not used for the listed task.                                                                   
+
+> Task Dataset MRI sequences Train Val. Test Annotations
+> Pretraining
+> Stages 1 and 2 MR-RATE [20] T1, T1C, T2, FLAIR, SWI 88,568 3,764 –Reports and binary statement labels
+> Zero-shot evaluation
+> Classification MR-RATE T1, T1C, T2, FLAIR, SWI ––5,550 37 finding labels BIND-MGH [41] T1, T1C, T2, FLAIR, SWI ––4,257 15 finding labels ADNI [48] T1, T2 ––244 AD / CN Counterfactual verification MR-RATE-cFact T1, T1C, T2, FLAIR, SWI ––4,174 Statement pairs covering five clinical attributes
+> Downstream evaluation
+> Classification MR-RATE T1, T1C, T2, FLAIR, SWI 88,582 3,764 5,550 37 finding labels NACC [5] T1, T2 3,002 1,007 –AD / CN ADNI T1, T2 ––244 AD / CN UCSF-PDGM [9] T1, T1C, T2, FLAIR, SWI 246 124 125 IDH mutation status Survival prediction UCSF-PDGM T1, T1C, T2, FLAIR, SWI 245 124 125 Survival time and event status Report generation MR-RATE T1, T1C, T2, FLAIR, SWI 88,568 3,764 5,550 Radiology reports
+
+the 98,019 MR-RATE studies, the selection fills T1 in 98.4%, T2 in 98.3%, FLAIR in 94.3%, SWI in 65.8%, and T1C in 33.1% of studies, and no study uses the same se-ries for T1 and T1C. In 46.8% of studies, at least one view comes from a series other than the primary one. All se-ries used are then registered and resampled as described in Sec. C.1. 
+
+D.3. External Datasets 
+
+BIND-MGH. The Brain Imaging and Neurophysiology Dataset (BIND) [41] provides clinical brain MRI sessions. Neuro-JEPA defined BIND-MGH as the studies from the Massachusetts General Hospital with finding labels. We use it only for zero-shot classification on its test split of 4,257 sessions from 2,336 patients. The 15 labels and their num-bers of positive sessions are shown in Tab. 6. 
+
+NACC and ADNI. The National Alzheimer’s Coordinat-ing Center (NACC) [5] database collects MRI from the Alzheimer’s Disease Research Centers. It provides 3,002 training and 1,007 validation scans for AD versus CN clas-sification, of which about 20% and 23% are AD. The Alzheimer’s Disease Neuroimaging Initiative (ADNI) [48] serves only as the external test set, with 244 scans from the ADNI1 subset (124 AD and 120 CN) used both for zero-shot and fine-tuned evaluation. 
+
+UCSF-PDGM. The University of California San Fran-cisco Preoperative Diffuse Glioma MRI dataset (UCSF-PDGM) [9] contains one preoperative multi-sequence MRI study per patient. The 495 patients with labels are split into 246 training, 124 validation, and 125 test patients, of whom 55, 22, and 26 have an IDH mutation. Overall sur-vival prediction uses the same split, without one training patient whose survival time is missing. 
+
+## E. Statement Sets and Statement Metrics 
+
+The statement sets are built offline from the preprocessed reports (Sec. D.1). Qwen3.8-27B [50] receives 11 requests per study, five for counterfactual statements and six for cross-report statements, with thinking disabled and greedy decoding. 
+
+E.1. Counterfactual Statements 
+
+Each request receives the study’s numbered report state-ments, the restatements of its findings for individual se-quences, and the list of available sequences. The model writes test sentences that change one kind of detail in one finding (Sec. F): • Laterality : the side, the more affected side, or the direc-tion of a shift is flipped. • Location : the finding is moved to a neighboring or a dis-tant location where the same kind of finding can occur, excluding anatomically implausible sites. • Signal : the signal direction or the presence of enhance-ment is flipped, or the finding is moved to another avail-able and plausible sequence. • Size : a measurement is changed by at least a factor of 1.5, a size word is swapped for one of clearly different size, or a size comparison is reversed. • Existence : the finding is stated as absent, once with and once without its location. 9Table 15. The 37 MR-RATE pathology labels, by MR-RATE’s pathophysiological group, with the number of positive studies in the training (88,582 labeled studies) and test (5,550) splits.                                                                                       
+
+> Group Pathology Train Test Cerebrovascular Cerebral infarction 3,363 238 Cerebral hemorrhage 2,147 165 Lacunar infarct 1,839 128 Silent micro-hemorrhage of brain 1,503 78 Cavernous hemangioma 553 38 Subdural intracranial hemorrhage 371 35 Intracranial aneurysm 389 19 Watershed infarct 226 9Neoplastic Metastatic malignant neoplasm to brain 3,094 170 Intracranial meningioma 1,523 87 Glioma 444 35 Pituitary adenoma 339 11 Schwannoma 258 22 Neurodegenerative Cerebral atrophy 12,895 808 Ventriculomegaly 9,998 623 Cerebellar degeneration 2,294 157 Spinal Herniation of nucleus pulposus 913 42 Spinal cord compression 546 32 Foraminal spinal stenosis 399 21 Spinal stenosis 368 10 Hemangioma of vertebral column 188 8Cystic / developmental Arachnoid cyst 3,137 194 Cyst of pineal gland 1,353 72 Cave of septum pellucidum 1,169 77 Mega cisterna magna 1,150 71 Chiari malformation 406 22 Rathke’s pouch cyst 319 12 Choroid plexus cyst 285 16 Lipoma of brain 160 9Infectious Mastoiditis 2,622 144 Chronic mastoiditis 1,484 82 Inflammatory Demyelinating disease of CNS 2,800 98 Unspecific Gliosis 31,525 1,956 Cerebral edema 4,275 296 Encephalomalacia 2,171 117 Not grouped Empty sella syndrome 3,359 232 Hyperostosis of skull 480 30
+
+Each test sentence is labeled true or false against the whole report, so that an edit that describes another reported finding is labeled true. Accepted laterality and location edits are copied to the l = 1 and l = 2 levels of the same finding with the same replacement. Edits labeled false form the counterfactual statements. 
+
+E.2. Cross-Report Statements 
+
+From the statements of other training reports, 512 candi-dates per study are selected by rule in six types (Tab. 16). Four types are matched to the study’s own report: • C1 : a finding in an anatomical structure that the report describes as normal. • C2 : a finding that the report negates. • C3 : a finding that the report states, with the same name and location. • C4 : a normal or absence statement about a structure or finding that the report mentions, or a normal statement about the whole study. The other two are drawn independently of the report: • C5 : a finding statement about a finding name drawn from the finding vocabulary. • C6 : such a finding statement rewritten as a negation. Each type is given a quota, and a type that a study cannot fill passes its slots to C5 and C6. C5 and C6 draw finding names from the 500 most frequent names of a curated find-ing vocabulary, with sampling weight proportional to the square root of occurrences. Hedged true candidates of C1, C2, and C3 are removed. In addition, C6 candidates with size, signal, or sequence words are removed, since negating such a detailed sentence mixes true and false parts. Each type is labeled true, false, or uncertain against the study’s report with its own instructions (Sec. F), and a finding that the report does not mention is treated as absent. Uncertain candidates are discarded. 
+
+E.3. Balanced Statement Set 
+
+Statements are balanced to prevent the model from learning text-only shortcuts to truthfulness. Statements are grouped by linguistic form into findings (“There is/are . . . ”), ab-sences (“No . . . ”, “There is no . . . ”, “Without . . . ”), and other normal statements, and each form is further split by phrasing and by whether a side is named. Within each group, the study’s own report statements fill the true slots first, true cross-report statements fill the remaining true slots, and false statements are drawn to match. Table 17 summarizes the resulting statement pools by source and the original-counterfactual pairs by clinical attribute for the training, validation, and test splits, with cross-report state-ments and the balanced per-epoch sample shown for the training set. The sampling rates are computed from the training totals so that true and false statements are equally frequent over the dataset, and the same rates are applied to the validation and test splits. The statements of each train-ing study are redrawn every epoch, whereas validation and test use a fixed seed. On average, a training study con-tributes 167 statements per epoch before the per-study bud-get of 256 is applied (Sec. C.2). 
+
+E.4. MR-RATE-cFact 
+
+MR-RATE-cFact pairs each l = 0 finding statement of the held-out MR-RATE test split with its counterfactual state-ments of all five types (Sec. E.1), giving 83,209 pairs from the 4,174 studies with at least one counterfactual and 23,352 distinct finding statements (Tab. 18). 
+
+Protocol. Each model provides a score ϕ(X, s ) for an image X and a free-text statement s. For STAVL-MR, 
+
+ϕ(X, s ) = p(ys=1 | X, s ) = σ(︁ h(Hs, ˆZ))︁ , the statement verifier applied to the report latent predicted from the im-age; contrastive models use the cosine similarity between their image and text embeddings. For each counterfactual 10 Table 16. Labels of the cross-report candidates before filtering. Each study receives 512 candidates drawn from other training reports, labeled true, false, or uncertain against the study’s own report. Uncertain candidates are discarded and not shown. 
+
+Train Validation Test Candidate type Quota True False True False True False C1 Finding in a structure the report calls normal 15% 12,517 6,357,168 501 272,911 707 397,516 C2 Finding the report negates 10% 16,231 1,583,981 685 64,462 893 92,437 C3 Same finding and location 20% 1,703,433 1,066,856 68,649 46,014 104,425 66,936 C4 Normal or absence statement 20% 4,636,971 2,350,508 199,185 96,073 289,489 145,758 C5 Vocabulary finding 15% 99,618 10,190,655 3,917 438,788 6,057 646,821 C6 Negated vocabulary finding 20% 12,301,411 356,723 529,131 14,197 779,067 22,224 Total 100% 18,770,181 21,905,891 802,068 932,445 1,180,638 1,371,692 
+
+Table 17. Statement pools on MR-RATE before training-time sampling. (a) Report and counterfactual statements, with counterfactuals by clinical attribute; each counterfactual forms a pair with its source statement, and an existence counterfactual negates a report finding. (b) Training cross-report statements by label (88,568 studies), and expected true and false statements drawn per epoch for each statement class. (c) Expected statements drawn per image (one MRI study) and epoch in the training set, by source. (b) and (c) are before the per-study budget. Study counts are unique within each row and may overlap across rows; statement counts are study-statement instances. 
+
+(a) Statement pools 
+
+Train Validation Test Statement source Studies Statements Studies Statements Studies Statements Report statements 88,568 3,192,184 3,764 131,766 5,550 193,266 Counterfactual statements 67,763 2,123,096 2,792 81,710 4,174 126,952 Existence 62,652 644,139 2,539 24,449 3,856 38,487 Laterality 44,906 279,576 1,772 10,560 2,773 16,650 Location 55,463 731,978 2,267 28,455 3,350 44,236 Signal 34,082 308,990 1,320 11,621 1,992 17,828 Size 36,157 158,413 1,523 6,625 2,249 9,751 Total 88,568 5,315,280 3,764 213,476 5,550 320,218 
+
+(b) Training set 
+
+True False Cross-report pool 17,124,577 21,866,681 
+
+Per-epoch sample by statement class 
+
+Laterality 279,576 279,576 Location 731,978 731,978 Signal 308,990 308,990 Size 158,413 158,413 Finding 2,618,286 2,618,286 Absence 1,144,099 1,144,099 Normal 2,169,292 2,169,292 Total 7,410,634 7,410,634 
+
+(c) Per-epoch sample per image 
+
+Statement source Statements Report statements 50.39 Counterfactual statements 23.96 Cross-report statements 92.99 Total 167.34 
+
+type a, S′ 
+
+> a
+
+is the set of counterfactual statements of type 
+
+a and Sa the set of finding statements they were gener-ated from, each scored with the image of its own study. 
+
+AUROC a = Pr (︁ ϕ(Xs, s ) > ϕ (Xs′ , s ′))︁ over s ∈ S a
+
+and s′ ∈ S ′ 
+
+> a
+
+is pooled over all test studies, with 95% con-fidence intervals from 300 bootstrap resamples of studies. Each model has a single threshold τ ⋆ that maximizes the balanced accuracy (Youden’s J) between S =⋃︁ a Sa and 
+
+S′ =⋃︁ a S′
+
+> a
+
+. At τ ⋆, we report the accuracy on Sa ∪ S ′ 
+
+> a
+
+for each type and the share of S accepted. Results are reported in Sec. B.3. 
+
+E.5. Statement Metrics 
+
+LLM judge. Statement metrics evaluate generated reports at the level of individual statements. An LLM judge grades each statement against a reference report as true if the re-port states it or it follows from the report, false if the re-port contradicts it, and uncertain otherwise; a statement counts as stated only when it is graded true. Grading runs in both directions: the statements of the ground-truth re-11 Table 18. MR-RATE-cFact statistics by counterfactual type: stud-ies, finding statements with at least one counterfactual of the type (Sa), and counterfactual statements ( S′                      
+
+> a, one per pair). A nega-tion shared by two findings of a study is counted once per finding. Counterfactuals are written from the report after the anatomy filter (Sec. D.1).
+> Type Studies Findings Counterfactuals Existence 3,856 19,836 38,724 Laterality 2,773 8,442 8,463 Location 3,354 13,605 22,785 Signal 1,978 4,740 5,461 Size 2,248 4,487 7,776 Total 4,174 23,352 83,209
+
+port are graded against the generated report (forward), and the sentences of the generated report are graded against the ground-truth report (reverse); in addition, the counterfactu-als of the ground-truth findings are graded against the gen-erated report (Sec. F). All 5,550 test studies are graded with Qwen3.8-27B [50] as the judge, with thinking at medium reasoning effort. The first attempt uses greedy decoding; a response that is not valid is retried with sampling (tempera-ture 1.0, top-p 0.95). 
+
+Metrics. 
+
+• Recall R, precision P , and F1 = 2 P R/ (P + R) measure findings regardless of their details, analogous to multi-label classification over all findings named in the reports rather than a fixed label set. R is the fraction of ground-truth findings that the generated report states; P is the fraction of generated sentences stating a finding that the ground-truth report also describes. • Location is the fraction of ground-truth findings whose finding and location are correctly stated in the generated report. • Full details is the fraction of ground-truth findings stated with every detail of the ground-truth sentence (side, loca-tion, size, signal, and sequence). • Counterfactual rate is the fraction of ground-truth find-ings for which the generated report states any of the find-ing’s counterfactuals (Sec. E.1): 
+
+# ground-truth findings stated as a counterfactual 
+
+# ground-truth findings .
+
+Forward grading. The finding statements of the ground-truth report, at all levels and after the anatomy filter (Sec. D.1), are graded against the generated report. 
+
+Reverse grading. The generated report is split into sen-tences, and each sentence is graded against the findings sec-tion of the original ground-truth report. 
+
+Counterfactual grading. The counterfactuals of the full ground-truth finding statements ( l = 0 ) are graded against the generated report. An attribute counterfactual (laterality, location, signal, or size) is graded true only if the generated report states the edited detail. Existence counterfactuals, the negations of the findings, are graded in a separate pass in which silence is not treated as absence: a negation is true only if the generated report explicitly states that the finding is absent or that its structure is normal. 
+
+## F. Prompts 
+
+All LLM prompts will be publicly released as JSON files along with the code, with one file per request type: • Report preprocessing: report split.json .• Counterfactual statements: 
+
+counterfactual G*.json for laterality (G1), location (G2), signal (G3), size (G4), and existence (G5). • Cross-report labeling: cross C*.json for the candidate types C1 to C6 (Sec. E.2). • Statement grading: grade forward.json ,
+
+grade reverse.json , and 
+
+grade negation.json .Each file holds the full system prompt sent to Qwen3.8-27B [50], including its examples, together with the decod-ing settings and a description of the user message. The counterfactual and cross-report prompts include the shared header that precedes each task. 12
